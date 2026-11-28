@@ -106,9 +106,21 @@ deadlines in EEVDF, while DRR's rotation bounds every tenant's wait.
 - [`l40s-first-runs/`](l40s-first-runs/): the first runs on a RunPod L40S.
   `8p18f.txt` (8 premium + 18 free) never queued, so all policies matched;
   `64p144f.txt` saturated the LLM. Both were used to calibrate the simulator.
-- [`matrix-gpu4-sim/`](matrix-gpu4-sim/): simulator predictions for a 4-setting
-  LLM matrix (1,000-token prompts at 40 + 90, burst 1 and 3, skew 0 and 1.5),
-  to compare against the same matrix on the L40S (`matrix-gpu4/`, pending).
+- [`matrix-gpu4/`](matrix-gpu4/) and [`matrix-gpu4-sim/`](matrix-gpu4-sim/): a
+  4-setting LLM matrix (1,000-token prompts at 40 + 90, burst 1 and 3, skew 0
+  and 1.5, one seed) on the L40S, next to the simulator's prediction.
+
+  | Setting | Premium p99, eevdf / drr (L40S) | Ratio, L40S | Ratio, simulator | Premium within 2s, eevdf / drr (L40S) |
+  |---|---|---|---|---|
+  | Poisson, skew 0 | 25.7s / 22.5s | 1.14 | 1.20 | 22 / 10% |
+  | Poisson, skew 1.5 | 102.9s / 67.2s | 1.53 | 0.99 | 14 / 8% |
+  | Burst 3, skew 0 | 70.3s / 59.6s | 1.18 | 1.18 | 23 / 15% |
+  | Burst 3, skew 1.5 | 94.0s / 87.2s | 1.08 | 1.16 | 9 / 6% |
+
+  DRR has the shorter premium tail in all four settings on the real GPU, by up
+  to 1.5× with skew. The real GPU was far more overloaded than predicted
+  (premium p99 2–13× the simulator's): the simulator was calibrated with
+  300-token prompts and underestimates long prompts.
 
 ## Takeaways
 
