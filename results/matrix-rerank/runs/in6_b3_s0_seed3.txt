@@ -1,0 +1,89 @@
+5m0s on simulated GPUs · 350 premium + 788 free tenants · traffic to rerank only · arrivals bursty (CV 3) · LLM median 300 in / 130 out · weights 5000:1 · seed 3 · billing off · vruntime reset off
+
+GPU busy
+           fcfs   eevdf   drr
+  embed    0%     0%      0%
+  rerank   99%    99%     99%
+  llm      0%     0%      0%
+
+Scheduler choice: share of picks with 2+ tenants waiting (when the policy matters)
+           fcfs   eevdf   drr
+  embed    0%     0%      0%
+  rerank   54%    54%     54%
+  llm      0%     0%      0%
+
+Goodput: requests within SLO (LLM TTFT ≤ 2.0s and TPOT ≤ 100ms, embed ≤ 3.0s, rerank ≤ 2.0s)
+                   fcfs            eevdf           drr
+  embed premium    -               -               -
+  embed free       -               -               -
+  rerank premium   76% (47.26/s)   95% (58.78/s)   95% (58.61/s)
+  rerank free      74% (47.26/s)   76% (48.58/s)   73% (46.95/s)
+  llm premium      -               -               -
+  llm free         -               -               -
+
+LLM time to first token within SLO (≤ 2.0s, the part the scheduler controls)
+            fcfs   eevdf   drr
+  premium   -      -       -
+  free      -      -       -
+
+LLM time to first token (p50 / p99)
+            fcfs        eevdf       drr
+  premium   0ms / 0ms   0ms / 0ms   0ms / 0ms
+  free      0ms / 0ms   0ms / 0ms   0ms / 0ms
+
+LLM inter-token latency (p50 / p99)
+            fcfs        eevdf       drr
+  premium   0ms / 0ms   0ms / 0ms   0ms / 0ms
+  free      0ms / 0ms   0ms / 0ms   0ms / 0ms
+
+Embed latency, end to end (p50 / p99)
+            fcfs        eevdf       drr
+  premium   0ms / 0ms   0ms / 0ms   0ms / 0ms
+  free      0ms / 0ms   0ms / 0ms   0ms / 0ms
+
+Rerank latency, end to end (p50 / p99)
+            fcfs            eevdf           drr
+  premium   119ms / 17.4s   117ms / 6.0s    117ms / 5.9s
+  free      122ms / 17.4s   121ms / 44.6s   122ms / 42.3s
+
+Premium:free tokens per tenant (weights say 5000)
+           fcfs   eevdf   drr
+  embed    -      -       -
+  rerank   2.16   2.16    2.16
+  llm      -      -       -
+
+Fairness: mean |lag| per tenant in tokens (lower is fairer)
+                   fcfs   eevdf   drr
+  embed premium    0      0       0
+  embed free       0      0       0
+  rerank premium   5311   2789    2926
+  rerank free      1505   1944    1639
+  llm premium      0      0       0
+  llm free         0      0       0
+
+Tier lag: mean signed lag of the whole tier in tokens (+ owed service / behind its share, − ahead)
+                   fcfs      eevdf     drr
+  embed premium    -         -         -
+  embed free       -         -         -
+  rerank premium   +289442   +70871    +71915
+  rerank free      -125647   -220033   -184861
+  llm premium      -         -         -
+  llm free         -         -         -
+
+Tokens served per tenant
+                   fcfs    eevdf   drr
+  embed premium    0       0       0
+  embed free       0       0       0
+  rerank premium   42657   42657   42657
+  rerank free      19788   19788   19788
+  llm premium      0       0       0
+  llm free         0       0       0
+
+Requests: completed / cancelled / timed out / rejected
+                   fcfs                    eevdf                   drr
+  embed premium    0 / 0 / 0 / 0           0 / 0 / 0 / 0           0 / 0 / 0 / 0
+  embed free       0 / 0 / 0 / 0           0 / 0 / 0 / 0           0 / 0 / 0 / 0
+  rerank premium   18567 / 0 / 0 / 9242    18567 / 0 / 0 / 9242    18567 / 0 / 0 / 9242
+  rerank free      19238 / 0 / 0 / 13459   19238 / 0 / 0 / 13459   19238 / 0 / 0 / 13459
+  llm premium      0 / 0 / 0 / 0           0 / 0 / 0 / 0           0 / 0 / 0 / 0
+  llm free         0 / 0 / 0 / 0           0 / 0 / 0 / 0           0 / 0 / 0 / 0

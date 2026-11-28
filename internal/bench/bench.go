@@ -36,6 +36,9 @@ type Workload struct {
 	// out is cancelled and counts as an SLO miss. 0 means clients wait
 	// forever.
 	ClientTimeout time.Duration
+	// Endpoints, when set, limits traffic to these endpoints (e.g. only
+	// rerank); empty means all of them.
+	Endpoints []tenant.Endpoint
 	// Skew, when above 0, replaces the heavy/light split with a Zipf spread
 	// of traffic across each tier's tenants, as in production where a few
 	// large customers send most requests: the tenant ranked i sends in
@@ -224,6 +227,9 @@ func start(lp loop.Loop, reg *tenant.Registry, cfg system.Config, gpus system.GP
 	// FCFS and EEVDF see exactly the same requests.
 	for ti, st := range tenants {
 		for ei, ep := range tenant.Endpoints {
+			if !w.sends(ep) {
+				continue
+			}
 			seed := w.Seed + int64(ti)*1000 + int64(ei)
 			g := &generator{run: run, sys: sys, lp: lp, rng: rand.New(rand.NewSource(seed)), st: st, ep: ep,
 				rate: st.intensity * float64(tenant.RateLimitPerMinute(st.t.Tier, ep)) / 60, // per second
@@ -304,6 +310,19 @@ func intensities(w Workload, n int) []float64 {
 		out[i] *= mean * float64(n) / sum
 	}
 	return out
+}
+
+// sends reports whether the workload sends traffic to ep.
+func (w Workload) sends(ep tenant.Endpoint) bool {
+	if len(w.Endpoints) == 0 {
+		return true
+	}
+	for _, e := range w.Endpoints {
+		if e == ep {
+			return true
+		}
+	}
+	return false
 }
 
 func intensity(w Workload, i, n int) float64 {

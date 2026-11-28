@@ -6,6 +6,10 @@
 Extra flags after the directory go to every bench run, e.g.
     python3 scripts/matrix.py run results/matrix-timeout10 -client-timeout 10s
 
+MATRIX_MODEL=rerank runs the same matrix on rerank instead of the LLM: the
+size axis is documents per request (2-6, 4-16, 16-32), only rerank traffic
+is sent, and latency is end to end with the 2s rerank target.
+
 MATRIX_GRID=gpu4 picks the small grid used on the real GPU (1000-token
 prompts, burst 1 and 3, skew 0 and 1.5, one seed). MATRIX_WORKERS sets how
 many runs go at once (default: cores - 2; use 1 on a real GPU).
@@ -38,6 +42,12 @@ LOADS = {300: (76, 172), 1000: (40, 90), 2000: (26, 58)}
 SEEDS = [1, 2, 3]
 if os.environ.get("MATRIX_GRID") == "gpu4":
     BURSTS, SKEWS, LOADS, SEEDS = [1, 3], [0, 1.5], {1000: (40, 90)}, [1]
+MODEL = os.environ.get("MATRIX_MODEL", "llm")
+# Rerank sizes, keyed by the most documents per request: (min, max) docs.
+RERANK_DOCS = {6: (2, 6), 16: (4, 16), 32: (16, 32)}
+if MODEL == "rerank":
+    # About twice what the rerank GPU can serve, for each size.
+    LOADS = {6: (350, 788), 16: (160, 360), 32: (80, 180)}
 WORKERS = int(os.environ.get("MATRIX_WORKERS") or max(1, (os.cpu_count() or 4) - 2))
 POLICIES = ["fcfs", "eevdf", "drr"]
 EXTRA = []  # extra bench flags from the command line
@@ -45,7 +55,7 @@ COMMON = ["-sleeper=false", "-duration", "5m", "-llm-output-median", "130",
           "-premium-weight", "5000", "-free-weight", "1", "-policies", ",".join(POLICIES)]
 PCTS = [50, 90, 99, 99.9]
 
-FIELDS = ["input_median", "burst", "skew", "seed", "premium", "free", "policy", "tier",
+FIELDS = ["model", "size", "burst", "skew", "seed", "premium", "free", "policy", "tier",
           "contested", "ttft_slo", "goodput", "timed_out", "n"] + [f"p{p:g}" for p in PCTS]
 
 
@@ -55,7 +65,12 @@ def run_cell(out, bench, inp, burst, skew, seed):
     txt, samples = out / "runs" / f"{name}.txt", out / "runs" / f"{name}.csv"
     if txt.exists() and "Requests:" in txt.read_text():
         return name, None  # already done
-    args = [str(bench), "-llm-input-median", str(inp), "-burst", str(burst), "-skew", str(skew),
+    if MODEL == "rerank":
+        lo, hi = RERANK_DOCS[inp]
+        size_args = ["-endpoints", "rerank", "-rerank-docs-min", str(lo), "-rerank-docs-max", str(hi)]
+    else:
+        size_args = ["-llm-input-median", str(inp)]
+    args = [str(bench)] + size_args + ["-burst", str(burst), "-skew", str(skew),
             "-seed", str(seed), "-premium", str(prem), "-free", str(free), "-samples", str(samples)] + COMMON + EXTRA
     with open(txt, "w") as f:
         subprocess.run(args, stdout=f, stderr=subprocess.DEVNULL, check=True)
@@ -68,7 +83,7 @@ def summarize(txt, samples, inp, burst, skew, seed, prem, free):
     ttft = defaultdict(list)
     with open(samples, newline="") as f:
         for r in csv.DictReader(f):
-            if r["model"] == "llm" and r["metric"] == "ttft":
+            if r["model"] == MODEL and r["metric"] == ("ttft" if MODEL == "llm" else "e2e"):
                 ttft[(r["policy"], r["tier"])].append(float(r["ms"]))
     goodput, ttft_slo, contested, timed_out = {}, {}, {}, {}
     section = ""
@@ -78,7 +93,7 @@ def summarize(txt, samples, inp, burst, skew, seed, prem, free):
             continue
         pcts = re.findall(r"(\d+)%", line)
         if section.startswith("Goodput"):
-            m = re.match(r"\s+llm (premium|free)\s", line)
+            m = re.match(rf"\s+{MODEL} (premium|free)\s", line)
             if m:
                 goodput.update({(p, m.group(1)): int(g) for p, g in zip(POLICIES, pcts)})
         elif section.startswith("LLM time to first token within SLO"):
@@ -86,19 +101,21 @@ def summarize(txt, samples, inp, burst, skew, seed, prem, free):
             if m:
                 ttft_slo.update({(p, m.group(1)): int(g) for p, g in zip(POLICIES, pcts)})
         elif section.startswith("Requests:"):
-            m = re.match(r"\s+llm (premium|free)\s+(.*)", line)
+            m = re.match(rf"\s+{MODEL} (premium|free)\s+(.*)", line)
             if m:
                 for p, cell in zip(POLICIES, re.split(r"\s{2,}", m.group(2).strip())):
                     parts = [int(x) for x in cell.split(" / ")]
                     timed_out[(p, m.group(1))] = parts[2] if len(parts) == 4 else 0
         elif section.startswith("Scheduler choice"):
-            if re.match(r"\s+llm\s", line):
+            if re.match(rf"\s+{MODEL}\s", line):
                 contested.update({p: int(g) for p, g in zip(POLICIES, pcts)})
+    if MODEL != "llm":
+        ttft_slo = goodput  # embed / rerank: SLO attainment is goodput
     rows = []
     for pol in POLICIES:
         for tier in ("premium", "free"):
             v = np.array(ttft[(pol, tier)])
-            row = dict(input_median=inp, burst=burst, skew=skew, seed=seed, premium=prem, free=free,
+            row = dict(model=MODEL, size=inp, burst=burst, skew=skew, seed=seed, premium=prem, free=free,
                        policy=pol, tier=tier, contested=contested.get(pol, ""),
                        ttft_slo=ttft_slo.get((pol, tier), ""), goodput=goodput.get((pol, tier), ""),
                        timed_out=timed_out.get((pol, tier), ""), n=len(v))
@@ -118,7 +135,7 @@ def run(out):
     done = set()
     if summary.exists():
         with open(summary, newline="") as f:
-            done = {(int(r["input_median"]), float(r["burst"]), float(r["skew"]), int(r["seed"]))
+            done = {(int(r.get("size") or r["input_median"]), float(r["burst"]), float(r["skew"]), int(r["seed"]))
                     for r in csv.DictReader(f)}
     cells = [(i, b, s, seed) for i in LOADS for b in BURSTS for s in SKEWS for seed in SEEDS
              if (i, float(b), float(s), seed) not in done]
@@ -150,7 +167,7 @@ def load(out):
     data = defaultdict(list)  # (inp, burst, skew, policy, tier, metric) -> values over seeds
     with open(Path(out) / "summary.csv", newline="") as f:
         for r in csv.DictReader(f):
-            key = (int(r["input_median"]), float(r["burst"]), float(r["skew"]), r["policy"], r["tier"])
+            key = (int(r.get("size") or r["input_median"]), float(r["burst"]), float(r["skew"]), r["policy"], r["tier"])
             for metric in ["contested", "ttft_slo", "goodput"] + [f"p{p:g}" for p in PCTS]:
                 if r[metric] != "":
                     data[key + (metric,)].append(float(r[metric]))
@@ -173,7 +190,10 @@ def plot(out):
         rows = list(csv.DictReader(f))
     bursts = sorted({float(r["burst"]) for r in rows})
     skews = sorted({float(r["skew"]) for r in rows})
-    loads = {int(r["input_median"]): (int(r["premium"]), int(r["free"])) for r in rows}
+    loads = {int(r.get("size") or r["input_median"]): (int(r["premium"]), int(r["free"])) for r in rows}
+    model = rows[0].get("model") or "llm"
+    size_label = (lambda s: "%d–%d docs per request" % RERANK_DOCS[s]) if model == "rerank" else \
+        (lambda s: f"prompt median {s} tokens")
     cats = [(b, s) for b in bursts for s in skews]
     labels = [f"burst {b:g}\nskew {s:g}" for b, s in cats]
     x = np.arange(len(cats))
@@ -200,9 +220,9 @@ def plot(out):
                                 label=pol if (ri, ci) == (0, 0) else None)
                 if ri == 0:
                     cs = [v for k, vs in data.items() if k[0] == inp and k[5] == "contested" for v in vs]
-                    ax.set_title(f"prompt median {inp} tokens · {prem} premium + {free} free\n"
+                    ax.set_title(f"{size_label(inp)} · {prem} premium + {free} free\n"
                                  f"contested picks {min(cs):.0f}–{max(cs):.0f}%" if cs else
-                                 f"prompt median {inp} tokens · {prem} premium + {free} free",
+                                 f"{size_label(inp)} · {prem} premium + {free} free",
                                  loc="left", color=INK, fontsize=10)
                 if ci == 0:
                     ax.set_ylabel(row_title, color=MUTED)
@@ -231,6 +251,14 @@ def plot(out):
 
     secs = lambda v, _: f"{v / 1000:g}s" if v >= 1000 else f"{v:g}ms"
     pct = lambda v, _: f"{v:g}%"
+    if model == "rerank":
+        figure("rerank-slo.png", "Rerank requests finished within 2s",
+               [("premium", "premium", "ttft_slo"), ("free", "free", "ttft_slo")], False, pct)
+        figure("rerank-latency-premium.png", "Rerank premium latency, end to end",
+               [("p50", "premium", "p50"), ("p99", "premium", "p99"), ("p99.9", "premium", "p99.9")], True, secs)
+        figure("rerank-latency-free.png", "Rerank free latency, end to end",
+               [("p50", "free", "p50"), ("p99", "free", "p99")], True, secs)
+        return
     figure("llm-ttft-slo.png", "LLM requests with first token within 2s",
            [("premium", "premium", "ttft_slo"), ("free", "free", "ttft_slo")], False, pct)
     figure("llm-ttft-premium.png", "LLM premium time to first token",

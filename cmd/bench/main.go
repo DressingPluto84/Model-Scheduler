@@ -28,6 +28,7 @@ func main() {
 	flag.Float64Var(&w.HeavyIntensity, "heavy", w.HeavyIntensity, "heavy tenants' send rate as a multiple of their rate limit")
 	flag.Float64Var(&w.LightIntensity, "light", w.LightIntensity, "light tenants' send rate as a multiple of their rate limit")
 	flag.BoolVar(&w.Sleeper, "sleeper", w.Sleeper, "add a premium tenant that sleeps for the middle third of the run")
+	endpoints := flag.String("endpoints", "", "only send traffic to these endpoints, comma-separated (embed, rerank, llm); default all")
 	flag.Float64Var(&w.Skew, "skew", w.Skew, "spread traffic across each tier's tenants as Zipf with this exponent (0 = half heavy, half light); quotas grow with traffic")
 	flag.Float64Var(&w.LLMInputMedian, "llm-input-median", w.LLMInputMedian, "median LLM prompt length in tokens")
 	flag.Float64Var(&w.LLMOutputMedian, "llm-output-median", w.LLMOutputMedian, "median LLM output length in tokens")
@@ -62,6 +63,15 @@ func main() {
 	flag.Parse()
 	if pw <= 0 || fw <= 0 {
 		log.Fatal("weights must be positive")
+	}
+	for _, e := range strings.Split(*endpoints, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			ep := tenant.Endpoint(e)
+			if ep != tenant.Embed && ep != tenant.Rerank && ep != tenant.LLM {
+				log.Fatalf("unknown endpoint %q (want embed, rerank or llm)", e)
+			}
+			w.Endpoints = append(w.Endpoints, ep)
+		}
 	}
 	if w.RerankDocsMin < 1 || w.RerankDocsMax < w.RerankDocsMin {
 		log.Fatal("need 1 <= -rerank-docs-min <= -rerank-docs-max")

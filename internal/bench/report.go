@@ -303,6 +303,13 @@ func Print(out io.Writer, reports ...*Report) {
 	if w.Skew > 0 {
 		burst += fmt.Sprintf(" · Zipf skew %g", w.Skew)
 	}
+	if len(w.Endpoints) > 0 {
+		var es []string
+		for _, e := range w.Endpoints {
+			es = append(es, string(e))
+		}
+		burst += " · traffic to " + strings.Join(es, ", ") + " only"
+	}
 	if w.ClientTimeout > 0 {
 		burst += fmt.Sprintf(" · clients give up after %s", dur(w.ClientTimeout))
 	}
