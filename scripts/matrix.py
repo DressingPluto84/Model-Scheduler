@@ -6,6 +6,10 @@
 Extra flags after the directory go to every bench run, e.g.
     python3 scripts/matrix.py run results/matrix-timeout10 -client-timeout 10s
 
+MATRIX_GRID=gpu4 picks the small grid used on the real GPU (1000-token
+prompts, burst 1 and 3, skew 0 and 1.5, one seed). MATRIX_WORKERS sets how
+many runs go at once (default: cores - 2; use 1 on a real GPU).
+
 Axes: burstiness x tenant skew x LLM prompt length, each policy, several
 seeds. Each prompt length runs at its own heavy load, about twice its peak
 hour (where premium p99 time to first token is a few seconds), so the LLM
@@ -32,6 +36,9 @@ SKEWS = [0, 1, 1.5]
 # Prompt length -> (premium, free) tenants: about 2x the peak-hour load.
 LOADS = {300: (76, 172), 1000: (40, 90), 2000: (26, 58)}
 SEEDS = [1, 2, 3]
+if os.environ.get("MATRIX_GRID") == "gpu4":
+    BURSTS, SKEWS, LOADS, SEEDS = [1, 3], [0, 1.5], {1000: (40, 90)}, [1]
+WORKERS = int(os.environ.get("MATRIX_WORKERS") or max(1, (os.cpu_count() or 4) - 2))
 POLICIES = ["fcfs", "eevdf", "drr"]
 EXTRA = []  # extra bench flags from the command line
 COMMON = ["-sleeper=false", "-duration", "5m", "-llm-output-median", "130",
@@ -118,7 +125,7 @@ def run(out):
     print(f"{len(cells)} runs to go ({len(done)} already in {summary})")
 
     new = not summary.exists()
-    with open(summary, "a", newline="") as f, ThreadPoolExecutor(max(1, (os.cpu_count() or 4) - 2)) as pool:
+    with open(summary, "a", newline="") as f, ThreadPoolExecutor(WORKERS) as pool:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if new:
             w.writeheader()
@@ -151,25 +158,35 @@ def load(out):
 
 
 def plot(out):
-    import matplotlib
+    try:
+        import matplotlib
+    except ImportError:
+        print("matplotlib isn't installed here; copy summary.csv back and run `plot` locally")
+        return
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import matplotlib.ticker as mt
 
     data = load(out)
-    cats = [(b, s) for b in BURSTS for s in SKEWS]
+    # The grid comes from the data, so any summary.csv can be drawn.
+    with open(Path(out) / "summary.csv", newline="") as f:
+        rows = list(csv.DictReader(f))
+    bursts = sorted({float(r["burst"]) for r in rows})
+    skews = sorted({float(r["skew"]) for r in rows})
+    loads = {int(r["input_median"]): (int(r["premium"]), int(r["free"])) for r in rows}
+    cats = [(b, s) for b in bursts for s in skews]
     labels = [f"burst {b:g}\nskew {s:g}" for b, s in cats]
     x = np.arange(len(cats))
     offsets = {p: (i - 1) * 0.22 for i, p in enumerate(POLICIES)}
 
     def figure(fname, title, rows, log, fmt_y):
-        fig, axes = plt.subplots(len(rows), len(LOADS), figsize=(17, 3.6 * len(rows)),
+        fig, axes = plt.subplots(len(rows), len(loads), figsize=(max(7, 5.7 * len(loads)), 3.6 * len(rows)),
                                  layout="constrained", squeeze=False, sharey="row")
         fig.suptitle(title, color=INK, fontsize=13, x=0.005, ha="left")
         for ri, (row_title, tier, metric) in enumerate(rows):
-            for ci, inp in enumerate(LOADS):
+            for ci, inp in enumerate(sorted(loads)):
                 ax = axes[ri][ci]
-                prem, free = LOADS[inp]
+                prem, free = loads[inp]
                 for pol in POLICIES:
                     mean, lo, hi = [], [], []
                     for b, s in cats:
