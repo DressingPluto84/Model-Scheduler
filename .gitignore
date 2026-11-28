@@ -1,4 +1,1 @@
 bin/
-results/matrix/runs
-results/matrix-timeout10-w100k
-results/matrix-gpu4-sim
