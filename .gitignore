@@ -1,1 +1,4 @@
 bin/
+
+# Raw per-run reports; regenerate with scripts/matrix.py
+results/*/runs/
