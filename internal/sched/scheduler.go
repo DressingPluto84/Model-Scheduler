@@ -79,6 +79,20 @@ func New(model Model, lp loop.Loop, l *ledger.Ledger, policy Policy, gpu GPU, di
 	return s
 }
 
+// Ahead returns how far t's vruntime on this model is above the point where
+// EEVDF stops treating it as eligible, in tokens: positive when t has had
+// more than its weighted share of the enqueued tenants' service, negative
+// when less, 0 when no other tenant is enqueued. It comes from the ledger,
+// which is charged under every policy, so it means the same thing for all of
+// them. The benchmark records it per request.
+func (s *Scheduler) Ahead(t *tenant.Tenant) float64 {
+	v, ok := MinEligible(t, s.env)
+	if !ok {
+		return 0
+	}
+	return s.env.EffectiveVRuntime(t) - v
+}
+
 // Model returns the model this scheduler serves.
 func (s *Scheduler) Model() Model { return s.model }
 

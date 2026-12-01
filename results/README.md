@@ -25,7 +25,7 @@ them from the same settings and seeds.
   (`-skew` 0 = half heavy/half light, 1, 1.5 = Zipf) × request size. Three seeds
   per setting, 5 minutes per policy.
 - **SLO.** LLM: first token within 2s (the part the scheduler controls).
-  Rerank: finished within 2s.
+  Rerank: finished within 2s. Embed: finished within 3s.
 - **Reading the tables.** "eevdf better / tie / drr better" counts settings out
   of 27; a tie is within 5% (latency) or 5 points (SLO attainment).
 
@@ -36,6 +36,9 @@ python3 scripts/matrix.py run results/matrix
 ```
 ```bash
 MATRIX_MODEL=rerank python3 scripts/matrix.py run results/matrix-rerank
+```
+```bash
+MATRIX_MODEL=embed python3 scripts/matrix.py run results/matrix-embed
 ```
 
 ## 1. LLM under heavy load — [`matrix/`](matrix/)
@@ -101,7 +104,32 @@ sizes (up to 2.7× at 16–32 documents).
 than for the LLM. Large jobs push a tenant's vruntime far ahead and carry later
 deadlines in EEVDF, while DRR's rotation bounds every tenant's wait.
 
-## 4. Real GPU checks
+## 4. Embed under heavy load — [`matrix-embed/`](matrix-embed/)
+
+Embed traffic only, input medians of 200, 800 and 2,000 tokens at 1,600 +
+3,600, 400 + 900 and 200 + 450 tenants. 100% of picks contested.
+
+![Embed premium latency](matrix-embed/embed-latency-premium.png)
+
+| Embed | eevdf better / tie / drr better |
+|---|---|
+| Premium p50 | 17 / 10 / 0 |
+| Premium p99 | 0 / 1 / 26 |
+| Premium p99.9 | 1 / 1 / 25 |
+| Premium finished within 3s | 0 / 19 / 8 |
+| Free finished within 3s | 6 / 21 / 0 |
+| Free p50 | 26 / 1 / 0 |
+
+EEVDF's premium p99 is a median 3.0×, 1.6× and 1.7× DRR's for the three sizes
+(up to 32× at 200 tokens, burst 1, skew 1: 60s vs 1.9s).
+
+**Finding:** the first matrix where EEVDF loses premium SLO attainment: 8
+settings, all with skew, by up to 40 points (58% vs 78% within 3s at 200
+tokens, burst 3, skew 1.5). The gap is largest for the smallest requests, the
+opposite of rerank, so request size isn't the cause here; it points at skewed
+heavy premium tenants whose vruntime runs ahead and who then wait.
+
+## 5. Real GPU checks
 
 - [`l40s-first-runs/`](l40s-first-runs/): the first runs on a RunPod L40S.
   `8p18f.txt` (8 premium + 18 free) never queued, so all policies matched;
@@ -125,9 +153,11 @@ deadlines in EEVDF, while DRR's rotation bounds every tenant's wait.
 ## Takeaways
 
 - Under heavy load, EEVDF at a high premium weight matches DRR on premium SLO
-  attainment for both the LLM and rerank.
+  attainment for the LLM and rerank.
 - DRR consistently has the shorter premium tail (p99, p99.9), most of all for
-  large rerank jobs.
+  large rerank jobs and for small embed jobs with skew.
+- Embed with tenant skew is the one case where EEVDF also loses premium SLO
+  attainment.
 - EEVDF consistently gives free tenants more service and premium a slightly
   faster median.
 - FCFS fails premium under load in every setting.

@@ -9,6 +9,8 @@ Extra flags after the directory go to every bench run, e.g.
 MATRIX_MODEL=rerank runs the same matrix on rerank instead of the LLM: the
 size axis is documents per request (2-6, 4-16, 16-32), only rerank traffic
 is sent, and latency is end to end with the 2s rerank target.
+MATRIX_MODEL=embed does the same for embed: the size axis is the median
+input length (200, 800, 2000 tokens) and the target is 3s.
 
 MATRIX_GRID=gpu4 picks the small grid used on the real GPU (1000-token
 prompts, burst 1 and 3, skew 0 and 1.5, one seed). MATRIX_WORKERS sets how
@@ -48,6 +50,9 @@ RERANK_DOCS = {6: (2, 6), 16: (4, 16), 32: (16, 32)}
 if MODEL == "rerank":
     # About twice what the rerank GPU can serve, for each size.
     LOADS = {6: (350, 788), 16: (160, 360), 32: (80, 180)}
+elif MODEL == "embed":
+    # Median input tokens -> tenants, about twice what the embed GPU can serve.
+    LOADS = {200: (1600, 3600), 800: (400, 900), 2000: (200, 450)}
 WORKERS = int(os.environ.get("MATRIX_WORKERS") or max(1, (os.cpu_count() or 4) - 2))
 POLICIES = ["fcfs", "eevdf", "drr"]
 EXTRA = []  # extra bench flags from the command line
@@ -68,6 +73,8 @@ def run_cell(out, bench, inp, burst, skew, seed):
     if MODEL == "rerank":
         lo, hi = RERANK_DOCS[inp]
         size_args = ["-endpoints", "rerank", "-rerank-docs-min", str(lo), "-rerank-docs-max", str(hi)]
+    elif MODEL == "embed":
+        size_args = ["-endpoints", "embed", "-embed-input-median", str(inp)]
     else:
         size_args = ["-llm-input-median", str(inp)]
     args = [str(bench)] + size_args + ["-burst", str(burst), "-skew", str(skew),
@@ -192,8 +199,8 @@ def plot(out):
     skews = sorted({float(r["skew"]) for r in rows})
     loads = {int(r.get("size") or r["input_median"]): (int(r["premium"]), int(r["free"])) for r in rows}
     model = rows[0].get("model") or "llm"
-    size_label = (lambda s: "%d–%d docs per request" % RERANK_DOCS[s]) if model == "rerank" else \
-        (lambda s: f"prompt median {s} tokens")
+    size_label = {"rerank": lambda s: "%d–%d docs per request" % RERANK_DOCS[s],
+                  "embed": lambda s: f"input median {s} tokens"}.get(model, lambda s: f"prompt median {s} tokens")
     cats = [(b, s) for b in bursts for s in skews]
     labels = [f"burst {b:g}\nskew {s:g}" for b, s in cats]
     x = np.arange(len(cats))
@@ -251,12 +258,13 @@ def plot(out):
 
     secs = lambda v, _: f"{v / 1000:g}s" if v >= 1000 else f"{v:g}ms"
     pct = lambda v, _: f"{v:g}%"
-    if model == "rerank":
-        figure("rerank-slo.png", "Rerank requests finished within 2s",
+    if model in ("rerank", "embed"):
+        name, target = ("Rerank", "2s") if model == "rerank" else ("Embed", "3s")
+        figure(f"{model}-slo.png", f"{name} requests finished within {target}",
                [("premium", "premium", "ttft_slo"), ("free", "free", "ttft_slo")], False, pct)
-        figure("rerank-latency-premium.png", "Rerank premium latency, end to end",
+        figure(f"{model}-latency-premium.png", f"{name} premium latency, end to end",
                [("p50", "premium", "p50"), ("p99", "premium", "p99"), ("p99.9", "premium", "p99.9")], True, secs)
-        figure("rerank-latency-free.png", "Rerank free latency, end to end",
+        figure(f"{model}-latency-free.png", f"{name} free latency, end to end",
                [("p50", "free", "p50"), ("p99", "free", "p99")], True, secs)
         return
     figure("llm-ttft-slo.png", "LLM requests with first token within 2s",

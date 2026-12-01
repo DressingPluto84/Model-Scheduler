@@ -18,6 +18,8 @@
 - Random 0–50% cut to premium deadlines (`eevdfr`) — removed.
 - Random ineligible premium made eligible each pick (`eevdfre`) — removed.
 - Premium-tenant competition stretches EEVDF's tail vs DRR — confirmed: about 1.2× p99 under overload, up to 2×.
+- EEVDF's premium tail is tenants already ahead of their share, not large requests — confirmed (per-request samples).
+- Cap how far ahead of the average a tenant's vruntime can get — next.
 
 ## Rerank
 - Chunk pairs into groups of 3 — superseded.

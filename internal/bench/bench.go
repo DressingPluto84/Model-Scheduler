@@ -36,6 +36,12 @@ type Workload struct {
 	// out is cancelled and counts as an SLO miss. 0 means clients wait
 	// forever.
 	ClientTimeout time.Duration
+
+	// Ahead records, for every request, how far its tenant was ahead of its
+	// fair share when it arrived (sched.Scheduler.Ahead). It costs a pass
+	// over the enqueued tenants per request, so it is off unless samples are
+	// being written.
+	Ahead bool
 	// Endpoints, when set, limits traffic to these endpoints (e.g. only
 	// rerank); empty means all of them.
 	Endpoints []tenant.Endpoint
@@ -462,6 +468,15 @@ func (g *generator) e2eSLO(key statKey, reason sched.DoneReason, d, target time.
 	}
 }
 
+// info describes the request about to be submitted, for the samples file.
+func (g *generator) info(input int) reqInfo {
+	ri := reqInfo{tenant: g.st.t.ID, input: input}
+	if g.w.Ahead {
+		ri.ahead = g.sys.Scheduler(g.ep).Ahead(g.st.t)
+	}
+	return ri
+}
+
 func (g *generator) fire() {
 	// Draw every parameter up front, even if the request is skipped, so each
 	// stream stays aligned across runs.
@@ -474,10 +489,11 @@ func (g *generator) fire() {
 			return
 		}
 		g.rep.submitted(key)
+		info := g.info(in)
 		var h *system.Handle
 		h, err := g.sys.Embed(t.ID, system.EmbedParams{Text: g.text(in), InputTokens: in}, func(res system.EmbedResult) {
 			delete(g.run.handles, h)
-			g.rep.e2eDone(key, res.Reason, res.Done.Sub(res.Arrival))
+			g.rep.e2eDone(key, res.Reason, res.Done.Sub(res.Arrival), info)
 			g.e2eSLO(key, res.Reason, res.Done.Sub(res.Arrival), g.w.SLO.Embed)
 		})
 		g.track(h, key)
@@ -500,10 +516,15 @@ func (g *generator) fire() {
 			}
 		}
 		g.rep.submitted(key)
+		size := 0
+		for _, d := range docTokens {
+			size += q + d // each doc is scored with the query
+		}
+		info := g.info(size)
 		var h *system.Handle
 		h, err := g.sys.Rerank(t.ID, p, func(res system.RerankResult) {
 			delete(g.run.handles, h)
-			g.rep.e2eDone(key, res.Reason, res.Done.Sub(res.Arrival))
+			g.rep.e2eDone(key, res.Reason, res.Done.Sub(res.Arrival), info)
 			g.e2eSLO(key, res.Reason, res.Done.Sub(res.Arrival), g.w.SLO.Rerank)
 		})
 		g.track(h, key)
@@ -520,6 +541,7 @@ func (g *generator) fire() {
 			return
 		}
 		g.rep.submitted(key)
+		info := g.info(in)
 		arrival := g.lp.Now()
 		var first, last time.Time
 		var f *inflight
@@ -533,7 +555,7 @@ func (g *generator) fire() {
 						if f != nil {
 							f.firstToken = at
 						}
-						g.rep.ttft(key, at.Sub(arrival))
+						g.rep.ttft(key, at.Sub(arrival), info)
 						g.rep.ttftSLO(key, at.Sub(arrival) <= g.w.SLO.TTFT)
 					} else {
 						g.rep.itl(key, at.Sub(last))

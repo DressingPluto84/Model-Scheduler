@@ -36,6 +36,7 @@ func main() {
 	flag.DurationVar(&w.ClientTimeout, "client-timeout", w.ClientTimeout, "clients give up after this long without a first token (LLM) or result (embed, rerank); 0 = wait forever")
 	flag.Float64Var(&w.CancelFraction, "cancel", w.CancelFraction, "fraction of LLM requests that disconnect early")
 	flag.Int64Var(&w.Seed, "seed", w.Seed, "random seed")
+	flag.Float64Var(&w.EmbedInputMedian, "embed-input-median", w.EmbedInputMedian, "median embed input length in tokens")
 	flag.IntVar(&w.RerankDocsMin, "rerank-docs-min", w.RerankDocsMin, "fewest documents per rerank request")
 	flag.IntVar(&w.RerankDocsMax, "rerank-docs-max", w.RerankDocsMax, "most documents per rerank request")
 	flag.DurationVar(&w.SLO.TTFT, "slo-ttft", w.SLO.TTFT, "goodput SLO: LLM time to first token")
@@ -93,6 +94,7 @@ func main() {
 		log.Fatalf("unknown backend %q", *backend)
 	}
 
+	w.Ahead = *samples != ""
 	var reports []*bench.Report
 	for _, policy := range strings.Split(*policies, ",") {
 		policy = strings.TrimSpace(policy)

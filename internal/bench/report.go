@@ -64,8 +64,11 @@ type Report struct {
 	Billing  bool
 	Workload Workload
 	Stats    map[statKey]*Stats
-	GPUBusy  map[tenant.Endpoint]float64 // fraction of wall time the GPU was busy
-	Resets   map[tenant.Endpoint]int     // vruntime resets per model
+	// Samples are the TTFT (LLM) and end-to-end (embed, rerank) latencies
+	// again, each with the request it came from, for WriteSamples.
+	Samples []Sample
+	GPUBusy map[tenant.Endpoint]float64 // fraction of wall time the GPU was busy
+	Resets  map[tenant.Endpoint]int     // vruntime resets per model
 	// Contested is the share of each model's picks made while two or more
 	// tenants had requests waiting (when the policy's choice could matter).
 	Contested map[tenant.Endpoint]float64
@@ -108,13 +111,14 @@ func (r *Report) rejected(k statKey, err *system.Error) {
 	}
 }
 
-func (r *Report) e2eDone(k statKey, reason sched.DoneReason, d time.Duration) {
+func (r *Report) e2eDone(k statKey, reason sched.DoneReason, d time.Duration, ri reqInfo) {
 	if r.closed {
 		return
 	}
 	r.count(k, reason)
 	if reason == sched.Completed {
 		r.get(k).E2E = append(r.get(k).E2E, d)
+		r.Samples = append(r.Samples, Sample{k.Model, k.Tier, "e2e", ri, d})
 	}
 }
 
@@ -171,9 +175,10 @@ func (r *Report) slo(k statKey, met bool) {
 	}
 }
 
-func (r *Report) ttft(k statKey, d time.Duration) {
+func (r *Report) ttft(k statKey, d time.Duration, ri reqInfo) {
 	if !r.closed {
 		r.get(k).TTFT = append(r.get(k).TTFT, d)
+		r.Samples = append(r.Samples, Sample{k.Model, k.Tier, "ttft", ri, d})
 	}
 }
 
