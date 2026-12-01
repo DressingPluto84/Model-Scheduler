@@ -77,6 +77,7 @@ type Report struct {
 	TierRatio map[tenant.Endpoint]float64
 
 	Reset   sched.RatioReset
+	LagCap  float64 // EEVDF lag cap, × request input tokens; 0 = none
 	Sleeper *SleeperStats
 
 	// closed is set when the run ends; later events are not recorded.
@@ -322,6 +323,9 @@ func Print(out io.Writer, reports ...*Report) {
 		burst += fmt.Sprintf(" · arrivals bursty (CV %g)", w.Burstiness)
 	}
 	def := DefaultWorkload()
+	if c := reports[0].LagCap; c > 0 {
+		burst += fmt.Sprintf(" · eevdf lag cap %g× request", c)
+	}
 	if w.LLMInputMedian != def.LLMInputMedian || w.LLMOutputMedian != def.LLMOutputMedian {
 		burst += fmt.Sprintf(" · LLM median %g in / %g out", w.LLMInputMedian, w.LLMOutputMedian)
 	}

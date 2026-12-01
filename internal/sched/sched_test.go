@@ -302,3 +302,63 @@ func TestContestedPicksNeedTwoTenantsWaiting(t *testing.T) {
 		t.Fatalf("two tenants backlogged: %d contested picks, want most of the 20", st.Contested)
 	}
 }
+
+func TestLagCapClampsBothWays(t *testing.T) {
+	setup := func(lagCap float64) (*EEVDF, *Env, *tenant.Tenant, *tenant.Tenant) {
+		e := NewEEVDF()
+		e.LagCap = lagCap
+		l := ledger.New(time.Minute, time.Hour)
+		a := &tenant.Tenant{ID: "a", Tier: tenant.Premium}
+		b := &tenant.Tenant{ID: "b", Tier: tenant.Premium}
+		l.SetVRuntime(a, tenant.Embed, 10000)
+		env := &Env{Ledger: l, Model: tenant.Embed,
+			Active: map[*tenant.Tenant]int{a: 1, b: 1}, Pending: map[*tenant.Tenant]int64{}}
+		return e, env, a, b
+	}
+	// a is 10000 ahead of b; with a cap of 2 × 100 tokens it comes back to 200.
+	e, env, a, _ := setup(2)
+	e.Add(&Request{Tenant: a, InputTokens: 100, seq: 1}, env, false)
+	if got := env.Ledger.VRuntime(a, tenant.Embed); got != 200 {
+		t.Fatalf("ahead tenant at %v, want 200", got)
+	}
+	// b is 10000 behind a; it is lifted to within 200 of a.
+	e, env, _, b := setup(2)
+	e.Add(&Request{Tenant: b, InputTokens: 100, seq: 1}, env, false)
+	if got := env.Ledger.VRuntime(b, tenant.Embed); got != 9800 {
+		t.Fatalf("behind tenant at %v, want 9800", got)
+	}
+	// No cap: nothing moves.
+	e, env, a, _ = setup(0)
+	e.Add(&Request{Tenant: a, InputTokens: 100, seq: 1}, env, false)
+	if got := env.Ledger.VRuntime(a, tenant.Embed); got != 10000 {
+		t.Fatalf("uncapped tenant moved to %v", got)
+	}
+}
+
+func TestSplitServesFreeOnlyWhenPremiumIsEmpty(t *testing.T) {
+	h := newHarness(NewSplit(0), 100, 1)
+	p1 := &tenant.Tenant{ID: "p1", Tier: tenant.Premium}
+	p2 := &tenant.Tenant{ID: "p2", Tier: tenant.Premium}
+	free := &tenant.Tenant{ID: "f", Tier: tenant.Free}
+	h.submit(free, 100) // dispatched at once: nothing else is queued yet
+	for i := 0; i < 10; i++ {
+		h.submit(p1, 100)
+		h.submit(p2, 100)
+		h.submit(free, 100)
+	}
+	// 100ms per request: by 2s the first free request and 19 premium are done
+	// (one more premium sits in the dispatch queue).
+	h.lp.Run(h.lp.Now().Add(2 * time.Second))
+	if f := h.l.VRuntime(free, tenant.Embed); f != 100 {
+		t.Fatalf("free served %.0f tokens while premium was queued, want only its first 100", f)
+	}
+	// The premium tenants share evenly between themselves.
+	if a, b := h.l.VRuntime(p1, tenant.Embed), h.l.VRuntime(p2, tenant.Embed); math.Abs(a-b) > 100 {
+		t.Fatalf("premium tenants got %.0f and %.0f, want about equal", a, b)
+	}
+	// Once premium is done, free gets the GPU.
+	h.lp.Run(h.lp.Now().Add(2 * time.Second))
+	if f := h.l.VRuntime(free, tenant.Embed); f <= 100 {
+		t.Fatalf("free not served after premium emptied")
+	}
+}

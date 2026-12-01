@@ -141,6 +141,7 @@ func Run(cfg system.Config, w Workload, b Backend) (*Report, error) {
 	rep := newReport(cfg.Policy, w)
 	rep.Billing = cfg.BillingEnabled
 	rep.Reset = cfg.RatioReset
+	rep.LagCap = cfg.PolicyOptions.EEVDFLagCap
 	rep.Backend = "simulated"
 	if b.NewGPUs != nil {
 		rep.Backend = "vLLM"

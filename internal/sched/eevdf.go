@@ -22,12 +22,25 @@ import (
 // tenant's requests already queued ahead of it, so a burst gets staggered
 // deadlines instead of all sharing the same one.
 //
+// With LagCap set, a tenant's vruntime is clamped when a request arrives to
+// within LagCap × that request's input tokens of the point where it would
+// become eligible, as Linux clamps a task's lag to about two slices. Without
+// it, a tenant that once got ahead of its share stays ineligible until every
+// other tenant catches up, however long that takes.
+//
 // The parts of a Group (rerank pairs) are the exception: they all share the
 // deadline used + (whole request's input) / weight, and once one part is
 // picked the remaining parts are picked next without another eligibility
 // check, so a rerank request finishes together instead of being spread out
 // behind other tenants' work.
 type EEVDF struct {
+	// LagCap is the lag cap as a multiple of the arriving request's input
+	// tokens; 0 = no cap.
+	LagCap float64
+	// tier, when set, limits eligibility and the lag cap to this tier's
+	// enqueued tenants (used by Split, which runs one EEVDF per tier).
+	tier *tenant.Tier
+
 	tree   *rbtree.Tree[*Request]
 	queued map[*tenant.Tenant]int64
 	// started holds groups that have had a part picked and still have parts
@@ -80,7 +93,7 @@ func (e *EEVDF) Add(r *Request, env *Env, waking bool) {
 	w := t.Weight()
 	if waking {
 		// Come back at max(current vruntime, minimum eligible value).
-		if v, ok := MinEligible(t, env); ok {
+		if v, ok := minEligible(t, env, e.tier); ok {
 			env.Ledger.LiftVRuntime(t, env.Model, v)
 		}
 	}
@@ -90,6 +103,9 @@ func (e *EEVDF) Add(r *Request, env *Env, waking bool) {
 		size := r.InputTokens
 		if g != nil {
 			size = g.InputTokens
+		}
+		if e.LagCap > 0 {
+			capLag(t, env, e.tier, math.Ceil(e.LagCap*float64(size)))
 		}
 		used := (env.EffectiveVRuntime(t) + float64(e.queued[t])) / w
 		r.deadline = used + float64(size)/w
@@ -140,7 +156,7 @@ func (e *EEVDF) Pick(env *Env) *Request {
 		return e.take(g.queued[0].node)
 	}
 
-	sumS, sumW := activeSums(env, nil)
+	sumS, sumW := activeSums(env, nil, e.tier)
 	eligible := make(map[*tenant.Tenant]bool)
 	var pick *rbtree.Node[*Request]
 	for n := e.tree.Min(); n != nil; n = e.tree.Next(n) {
@@ -187,7 +203,13 @@ func (r *Request) Deadline() float64 { return r.deadline }
 // the smallest vruntime at which t would no longer be ahead of its fair share.
 // ok is false when no other tenant is enqueued.
 func MinEligible(t *tenant.Tenant, env *Env) (float64, bool) {
-	sumS, sumW := activeSums(env, t)
+	return minEligible(t, env, nil)
+}
+
+// minEligible is MinEligible over only the enqueued tenants of tier, when
+// tier is set.
+func minEligible(t *tenant.Tenant, env *Env, tier *tenant.Tier) (float64, bool) {
+	sumS, sumW := activeSums(env, t, tier)
 	if sumW == 0 {
 		return 0, false
 	}
@@ -196,11 +218,31 @@ func MinEligible(t *tenant.Tenant, env *Env) (float64, bool) {
 	return math.Ceil(sumS * t.Weight() / sumW), true
 }
 
-// activeSums sums effective vruntime and weight over enqueued tenants,
-// leaving out exclude.
-func activeSums(env *Env, exclude *tenant.Tenant) (sumS, sumW float64) {
+// capLag moves t's vruntime to within limit of MinEligible: no more than
+// limit ahead of its fair share, and no more than limit behind it.
+func capLag(t *tenant.Tenant, env *Env, tier *tenant.Tier, limit float64) {
+	v, ok := minEligible(t, env, tier)
+	if !ok {
+		return
+	}
+	eff := env.EffectiveVRuntime(t)
+	target := eff
+	if eff > v+limit {
+		target = v + limit
+	} else if eff < v-limit {
+		target = v - limit
+	}
+	if target != eff {
+		pending := float64(env.Pending[t])
+		env.Ledger.SetVRuntime(t, env.Model, math.Max(0, target-pending))
+	}
+}
+
+// activeSums sums effective vruntime and weight over enqueued tenants (of
+// tier only, when set), leaving out exclude.
+func activeSums(env *Env, exclude *tenant.Tenant, tier *tenant.Tier) (sumS, sumW float64) {
 	for t, n := range env.Active {
-		if n <= 0 || t == exclude {
+		if n <= 0 || t == exclude || (tier != nil && t.Tier != *tier) {
 			continue
 		}
 		sumS += env.EffectiveVRuntime(t)

@@ -12,6 +12,8 @@ is sent, and latency is end to end with the 2s rerank target.
 MATRIX_MODEL=embed does the same for embed: the size axis is the median
 input length (200, 800, 2000 tokens) and the target is 3s.
 
+MATRIX_POLICIES sets the policies to compare (default fcfs,eevdf,drr).
+
 MATRIX_GRID=gpu4 picks the small grid used on the real GPU (1000-token
 prompts, burst 1 and 3, skew 0 and 1.5, one seed). MATRIX_WORKERS sets how
 many runs go at once (default: cores - 2; use 1 on a real GPU).
@@ -54,7 +56,7 @@ elif MODEL == "embed":
     # Median input tokens -> tenants, about twice what the embed GPU can serve.
     LOADS = {200: (1600, 3600), 800: (400, 900), 2000: (200, 450)}
 WORKERS = int(os.environ.get("MATRIX_WORKERS") or max(1, (os.cpu_count() or 4) - 2))
-POLICIES = ["fcfs", "eevdf", "drr"]
+POLICIES = os.environ.get("MATRIX_POLICIES", "fcfs,eevdf,drr").split(",")
 EXTRA = []  # extra bench flags from the command line
 COMMON = ["-sleeper=false", "-duration", "5m", "-llm-output-median", "130",
           "-premium-weight", "5000", "-free-weight", "1", "-policies", ",".join(POLICIES)]
@@ -166,7 +168,7 @@ def run(out):
 
 # --- charts -----------------------------------------------------------------
 
-COLORS = {"eevdf": "#2a78d6", "drr": "#eb6834", "fcfs": "#1baf7a"}
+COLORS = {"eevdf": "#2a78d6", "drr": "#eb6834", "fcfs": "#1baf7a", "split": "#8a4fd3"}
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 
 
@@ -204,7 +206,7 @@ def plot(out):
     cats = [(b, s) for b in bursts for s in skews]
     labels = [f"burst {b:g}\nskew {s:g}" for b, s in cats]
     x = np.arange(len(cats))
-    offsets = {p: (i - 1) * 0.22 for i, p in enumerate(POLICIES)}
+    offsets = {p: (i - (len(POLICIES) - 1) / 2) * 0.22 for i, p in enumerate(POLICIES)}
 
     def figure(fname, title, rows, log, fmt_y):
         fig, axes = plt.subplots(len(rows), len(loads), figsize=(max(7, 5.7 * len(loads)), 3.6 * len(rows)),

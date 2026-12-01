@@ -19,7 +19,8 @@
 - Random ineligible premium made eligible each pick (`eevdfre`) — removed.
 - Premium-tenant competition stretches EEVDF's tail vs DRR — confirmed: about 1.2× p99 under overload, up to 2×.
 - EEVDF's premium tail is tenants already ahead of their share, not large requests — confirmed (per-request samples).
-- Cap how far ahead of the average a tenant's vruntime can get — next.
+- Linux-style lag cap, 2 × request (`-lag-cap`) — kept as a flag: shorter rerank tail, small LLM gain, much more service for free.
+- One EEVDF per tier, free only when premium is empty, with the lag cap (`split`) — kept: LLM premium p99 within about 6% of DRR, faster median.
 
 ## Rerank
 - Chunk pairs into groups of 3 — superseded.

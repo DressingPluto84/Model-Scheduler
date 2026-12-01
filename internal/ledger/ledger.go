@@ -200,6 +200,12 @@ func (l *Ledger) Inflight(t *tenant.Tenant) int {
 	return n
 }
 
+// SetVRuntime sets the tenant's vruntime on model m to v (used by EEVDF's lag
+// cap). Billing is unaffected.
+func (l *Ledger) SetVRuntime(t *tenant.Tenant, m Model, v float64) {
+	l.model(t, m).vruntime = v
+}
+
 // ResetVRuntimes sets every tenant's vruntime on model m to 0. Billing is
 // unaffected.
 func (l *Ledger) ResetVRuntimes(m Model) {

@@ -52,6 +52,7 @@ func main() {
 	flag.Float64Var(&pw, "premium-weight", tenant.TierWeights[tenant.Premium], "EEVDF weight for premium tenants")
 	flag.Float64Var(&fw, "free-weight", tenant.TierWeights[tenant.Free], "EEVDF weight for free tenants")
 	policies := flag.String("policies", "fcfs,eevdf,drr", "comma-separated policies to compare: "+strings.Join(sched.Policies, ", "))
+	lagCap := flag.Float64("lag-cap", 0, "eevdf and split: keep each tenant's vruntime within this many times the arriving request's input tokens of its fair share (Linux uses 2); 0 = no cap")
 	drrQuantum := flag.Int("drr-quantum", 4096, "drr quantum in tokens for embed and rerank (LLM uses 1 request)")
 	resetFactor := flag.Float64("reset-factor", 0,
 		"reset a model's vruntimes when premium:free service per tenant exceeds this × the weight ratio (0 = off)")
@@ -105,7 +106,7 @@ func main() {
 		cfg.RerankPairs = *rerankPairs
 		cfg.Rerank.PerToken = *rerankPerToken
 		cfg.RatioReset = sched.RatioReset{Factor: *resetFactor, MinTokens: *resetMin}
-		cfg.PolicyOptions = sched.PolicyOptions{DRRTokenQuantum: *drrQuantum}
+		cfg.PolicyOptions = sched.PolicyOptions{DRRTokenQuantum: *drrQuantum, EEVDFLagCap: *lagCap}
 		if b.NewGPUs != nil {
 			log.Printf("starting %s run", policy)
 		}

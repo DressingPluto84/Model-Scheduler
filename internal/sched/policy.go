@@ -47,15 +47,20 @@ type PolicyOptions struct {
 	// DRRTokenQuantum is the DRR quantum in tokens for embed and rerank
 	// (about one full batch). LLM DRR counts requests with a quantum of 1.
 	DRRTokenQuantum int
+	// EEVDFLagCap (eevdf and split) bounds how far a tenant's vruntime can be from its fair
+	// share, as a multiple of the arriving request's input tokens (Linux
+	// uses 2 slices). 0 = no cap.
+	EEVDFLagCap float64
 }
 
 // Policies lists the policy names NewPolicy accepts.
-var Policies = []string{"fcfs", "eevdf", "drr"}
+var Policies = []string{"fcfs", "eevdf", "split", "drr"}
 
 // NewPolicy returns a policy by name for a model's scheduler:
 //
 //	fcfs    first come, first served (baseline)
 //	eevdf   one EEVDF queue over all tenants
+//	split   one EEVDF queue per tier, free only when no premium is queued
 //	drr     deficit round robin: tiers in strict priority order, DRR
 //	        between the tenants of a tier, FIFO within a tenant
 func NewPolicy(name string, model Model, opts PolicyOptions) (Policy, error) {
@@ -63,7 +68,11 @@ func NewPolicy(name string, model Model, opts PolicyOptions) (Policy, error) {
 	case "fcfs":
 		return NewFCFS(), nil
 	case "eevdf":
-		return NewEEVDF(), nil
+		e := NewEEVDF()
+		e.LagCap = opts.EEVDFLagCap
+		return e, nil
+	case "split":
+		return NewSplit(opts.EEVDFLagCap), nil
 	case "drr":
 		return NewDRR(model, opts.DRRTokenQuantum), nil
 	}
