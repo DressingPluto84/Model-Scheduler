@@ -2,3 +2,6 @@ bin/
 
 # Raw per-run reports; regenerate with scripts/matrix.py
 results/*/runs/
+
+# Exploratory runs and other local output; not pushed
+scratch/
