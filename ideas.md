@@ -20,7 +20,7 @@
 - Premium-tenant competition stretches EEVDF's tail vs DRR — confirmed: about 1.2× p99 under overload, up to 2×.
 - EEVDF's premium tail is tenants already ahead of their share, not large requests — confirmed (per-request samples).
 - Linux-style lag cap, 2 × request (`-lag-cap`) — kept as a flag: shorter rerank tail, small LLM gain, much more service for free.
-- One EEVDF per tier, free only when premium is empty, with the lag cap (`split`) — kept: LLM premium p99 within about 6% of DRR, faster median.
+- One EEVDF per tier, free only when premium is empty, with the lag cap (`split`) — kept: premium p99 within about 5–14% of DRR on LLM, rerank and embed, faster median, never worse premium SLO; small-embed p99.9 still up to 2.4×.
 
 ## Rerank
 - Chunk pairs into groups of 3 — superseded.
