@@ -3,6 +3,7 @@ package sched
 import (
 	"fmt"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +17,10 @@ import (
 // finish, and a new request arriving to keep the queue the same size. Every
 // tenant has two requests queued, about 30% are premium, and EEVDF policies
 // use the lag cap, as in the matrix runs.
+//
+// Besides the mean (ns/op), it times every request on its own and reports
+// the p50, p99, p99.9 and max of those times (each timing adds about 40ns of
+// clock overhead).
 //
 //	go test ./internal/sched -run '^$' -bench LLMRequest
 func BenchmarkLLMRequest(b *testing.B) {
@@ -69,8 +74,10 @@ func benchLLMRequest(b *testing.B, p Policy, n int) {
 		add(t)
 	}
 
+	took := make([]time.Duration, 0, b.N)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		start := time.Now()
 		r := p.Pick(env)
 		t, in := r.Tenant, r.InputTokens
 		env.Pending[t] += int64(in) // dispatched
@@ -83,5 +90,13 @@ func benchLLMRequest(b *testing.B, p Policy, n int) {
 		env.Active[t]-- // finished
 		env.Touch(t)
 		add(ts[rng.Intn(n)]) // a new request arrives
+		took = append(took, time.Since(start))
 	}
+	b.StopTimer()
+	slices.Sort(took)
+	at := func(q float64) float64 { return float64(took[int(q*float64(len(took)-1))]) }
+	b.ReportMetric(at(0.5), "p50-ns")
+	b.ReportMetric(at(0.99), "p99-ns")
+	b.ReportMetric(at(0.999), "p99.9-ns")
+	b.ReportMetric(at(1), "max-ns")
 }
