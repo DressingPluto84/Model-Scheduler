@@ -75,8 +75,17 @@ func New(model Model, lp loop.Loop, l *ledger.Ledger, policy Policy, gpu GPU, di
 		waiting:       make(map[*tenant.Tenant]int),
 	}
 	s.ratio.reset(s.env.Active)
+	if w, ok := policy.(toucher); ok {
+		s.env.sums.onTouch = w.touched
+	}
 	gpu.Attach(s)
 	return s
+}
+
+// toucher is a policy that re-sorts a tenant when its effective vruntime or
+// enqueued state changes (see Env.Touch).
+type toucher interface {
+	touched(t *tenant.Tenant, env *Env)
 }
 
 // Ahead returns how far t's vruntime on this model is above the point where
@@ -127,10 +136,12 @@ func (s *Scheduler) Submit(r *Request) {
 		if usage != nil {
 			usage(in, out)
 		}
+		s.env.Touch(t)
 	}
 	s.policy.Add(r, s.env, waking)
 	s.waiting[t]++
 	s.env.Active[t]++
+	s.env.Touch(t)
 	s.pump()
 }
 
@@ -196,6 +207,7 @@ func (s *Scheduler) finish(r *Request, reason DoneReason) {
 	if s.env.Active[t]--; s.env.Active[t] <= 0 {
 		delete(s.env.Active, t)
 	}
+	s.env.Touch(t)
 	now := s.loop.Now()
 	s.ledger.Depart(t, s.model, now)
 	if reason == Cancelled {
@@ -211,6 +223,7 @@ func (s *Scheduler) removePending(r *Request) {
 	if s.env.Pending[t] -= int64(r.InputTokens); s.env.Pending[t] <= 0 {
 		delete(s.env.Pending, t)
 	}
+	s.env.Touch(t)
 }
 
 // pump moves requests from the policy into the dispatch queue and from the
@@ -228,6 +241,7 @@ func (s *Scheduler) pump() {
 			s.unwait(r.Tenant)
 			r.state = StateDispatched
 			s.env.Pending[r.Tenant] += int64(r.InputTokens)
+			s.env.Touch(r.Tenant)
 			s.dispatchQ = append(s.dispatchQ, r)
 			progressed = true
 		}

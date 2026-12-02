@@ -21,6 +21,9 @@ type Env struct {
 	// admitted (and so not yet charged). Policies add it to vruntime so a
 	// tenant cannot fill the dispatch queue before its first charge lands.
 	Pending map[*tenant.Tenant]int64
+
+	// sums are running eligibility sums kept by Touch (see sums.go).
+	sums sums
 }
 
 // EffectiveVRuntime is the tenant's vruntime on this model plus provisional
@@ -47,20 +50,22 @@ type PolicyOptions struct {
 	// DRRTokenQuantum is the DRR quantum in tokens for embed and rerank
 	// (about one full batch). LLM DRR counts requests with a quantum of 1.
 	DRRTokenQuantum int
-	// EEVDFLagCap (eevdf and split) bounds how far a tenant's vruntime can be from its fair
+	// EEVDFLagCap (eevdf, teevdf, split, tsplit) bounds how far a tenant's vruntime can be from its fair
 	// share, as a multiple of the arriving request's input tokens (Linux
 	// uses 2 slices). 0 = no cap.
 	EEVDFLagCap float64
 }
 
 // Policies lists the policy names NewPolicy accepts.
-var Policies = []string{"fcfs", "eevdf", "split", "drr"}
+var Policies = []string{"fcfs", "eevdf", "teevdf", "split", "tsplit", "drr"}
 
 // NewPolicy returns a policy by name for a model's scheduler:
 //
 //	fcfs    first come, first served (baseline)
 //	eevdf   one EEVDF queue over all tenants
+//	teevdf  eevdf with one tree node per tenant (same picks, O(log n))
 //	split   one EEVDF queue per tier, free only when no premium is queued
+//	tsplit  split with teevdf in each tier
 //	drr     deficit round robin: tiers in strict priority order, DRR
 //	        between the tenants of a tier, FIFO within a tenant
 func NewPolicy(name string, model Model, opts PolicyOptions) (Policy, error) {
@@ -71,8 +76,14 @@ func NewPolicy(name string, model Model, opts PolicyOptions) (Policy, error) {
 		e := NewEEVDF()
 		e.LagCap = opts.EEVDFLagCap
 		return e, nil
+	case "teevdf":
+		e := NewTEEVDF()
+		e.LagCap = opts.EEVDFLagCap
+		return e, nil
 	case "split":
 		return NewSplit(opts.EEVDFLagCap), nil
+	case "tsplit":
+		return NewTSplit(opts.EEVDFLagCap), nil
 	case "drr":
 		return NewDRR(model, opts.DRRTokenQuantum), nil
 	}

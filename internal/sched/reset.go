@@ -92,6 +92,7 @@ func (s *Scheduler) maybeResetVRuntimes() {
 		return
 	}
 	s.ledger.ResetVRuntimes(s.model)
+	s.env.TouchAll()
 	resetter.Reset(s.env)
 	rt.resets++
 	rt.reset(s.env.Active)
