@@ -15,7 +15,10 @@ input length (200, 800, 2000 tokens) and the target is 3s.
 MATRIX_POLICIES sets the policies to compare (default fcfs,eevdf,drr).
 
 MATRIX_GRID=gpu4 picks the small grid used on the real GPU (1000-token
-prompts, burst 1 and 3, skew 0 and 1.5, one seed). MATRIX_WORKERS sets how
+prompts, burst 1 and 3, skew 0 and 1.5, one seed); gpu12 is the same at all
+three prompt lengths. MATRIX_KEEP_SAMPLES=1 keeps every run's per-request
+samples (runs/*.csv.gz: latency, tenant, input, lead over its fair share,
+arrival time) for charts. MATRIX_WORKERS sets how
 many runs go at once (default: cores - 2; use 1 on a real GPU).
 
 Axes: burstiness x tenant skew x LLM prompt length, each policy, several
@@ -46,6 +49,11 @@ LOADS = {300: (76, 172), 1000: (40, 90), 2000: (26, 58)}
 SEEDS = [1, 2, 3]
 if os.environ.get("MATRIX_GRID") == "gpu4":
     BURSTS, SKEWS, LOADS, SEEDS = [1, 3], [0, 1.5], {1000: (40, 90)}, [1]
+elif os.environ.get("MATRIX_GRID") == "gpu12":
+    BURSTS, SKEWS, SEEDS = [1, 3], [0, 1.5], [1]
+# MATRIX_KEEP_SAMPLES=1 keeps each run's per-request samples (gzipped) for
+# charts instead of deleting them.
+KEEP_SAMPLES = os.environ.get("MATRIX_KEEP_SAMPLES") == "1"
 MODEL = os.environ.get("MATRIX_MODEL", "llm")
 # Rerank sizes, keyed by the most documents per request: (min, max) docs.
 RERANK_DOCS = {6: (2, 6), 16: (4, 16), 32: (16, 32)}
@@ -84,7 +92,10 @@ def run_cell(out, bench, inp, burst, skew, seed):
     with open(txt, "w") as f:
         subprocess.run(args, stdout=f, stderr=subprocess.DEVNULL, check=True)
     rows = summarize(txt, samples, inp, burst, skew, seed, prem, free)
-    samples.unlink()
+    if KEEP_SAMPLES:
+        subprocess.run(["gzip", "-f", str(samples)], check=True)
+    else:
+        samples.unlink()
     return name, rows
 
 
