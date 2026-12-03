@@ -1,6 +1,6 @@
 # Ideas
 
-## The design to beat: DRR
+## DRR
 
 - Rate limit per client and endpoint.
 - Premium tier before free tier.
