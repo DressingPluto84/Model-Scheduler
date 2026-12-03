@@ -1,10 +1,10 @@
 """Run the bench over a matrix of workload shapes and chart the LLM results.
 
-    python3 scripts/matrix.py run  results/matrix     # runs every cell, writes summary.csv and charts
-    python3 scripts/matrix.py plot results/matrix     # redraws the charts from summary.csv
+    python3 scripts/matrix.py run  scratch/matrix     # runs every cell, writes summary.csv and charts
+    python3 scripts/matrix.py plot scratch/matrix     # redraws the charts from summary.csv
 
 Extra flags after the directory go to every bench run, e.g.
-    python3 scripts/matrix.py run results/matrix-timeout10 -client-timeout 10s
+    python3 scripts/matrix.py run scratch/matrix-timeout10 -client-timeout 10s
 
 MATRIX_MODEL=rerank runs the same matrix on rerank instead of the LLM: the
 size axis is documents per request (2-6, 4-16, 16-32), only rerank traffic

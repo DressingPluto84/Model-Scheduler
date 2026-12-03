@@ -1,6 +1,6 @@
 # Model-Scheduler
 
-A multi-tenant GPU request scheduler for embed, rerank and LLM inference. It uses `tsplit`: EEVDF with VTC token accounting, one queue per tier (premium in strict priority over free), one tree node per tenant and a Linux-style lag cap. It runs over simulated GPUs or real models served by vLLM. See [Design.md](Design.md) for the design and [results/README.md](results/README.md) for the benchmarks.
+A multi-tenant GPU request scheduler for embed, rerank and LLM inference. It uses `tsplit`: EEVDF with VTC token accounting, one queue per tier (premium in strict priority over free), one tree node per tenant and a Linux-style lag cap. It runs over simulated GPUs or real models served by vLLM. See [Design.md](Design.md) for the design and [report.md](report.md) for the benchmarks.
 
 ## Commands
 
@@ -28,7 +28,7 @@ Run against real models on a RunPod GPU with vLLM (full steps in [deploy/runpod/
 bash deploy/runpod/run-bench.sh -duration 2m
 ```
 
-Run the matrix of workload shapes and chart it (see [results/README.md](results/README.md)):
+Run the matrix of workload shapes and chart it (see [report.md](report.md)):
 
 ```bash
 python3 scripts/matrix.py run scratch/matrix
