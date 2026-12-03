@@ -63,12 +63,19 @@ That's 27 settings with 3 random seeds each, at about twice what the GPU can ser
 
 On the simulator the median p99 gap is 2–5%. On the L40S at full saturation, `tsplit` had a better p50 every time, by up to about 2 seconds, and met the premium SLO at least as often as DRR every time. The p99 was worse by more than 5% in 3 of 12 settings. In an earlier run on the same GPU, the original single-queue EEVDF lost the p99 in all 4 settings tested, by up to 1.5×.
 
+### Rerank and embed
+
+The results above are for the LLM. Rerank and embed were only run in the simulator, and there `tsplit` does a little worse overall: the median is the same as DRR's or slightly better, but the tail is up to about 14% longer.
+
+I think DRR is probably the better choice for these two. The vruntime accounting fits the LLM well because its cost is nondeterministic. Output tokens arrive one at a time, and EEVDF keeps adjusting. For embed and rerank the whole cost is known when the request arrives, so DRR's simple per-request counting is exact. The extra accounting and decision making don't improve anything, so DRR is best. 
+
 ## Takeaways
 
 - Fixing the structure is what worked. Random tweaks and weight tuning did nothing.
-- Blending Linux scheduling with DRR's isolation gave the best of both: EEVDF's faster median and DRR's tail.
-- Randomized workloads over many settings and seeds made the results trustworthy; single-setting wins often flipped.
-- The GPU has to be saturated in testing, or every scheduler looks the same.
+- Blending Linux scheduling with DRR's isolation gave the best of both worlds: EEVDF's faster median and DRR's tail.
+- Randomized workloads over many settings and seeds made the results trustworthy.
 - A simulator tuned to the real GPU makes iterating fast, but the final answer has to come from the GPU.
+
+In the end, `tsplit` looks like the better scheduler for the LLM's median time to first token and for fairness to free users, at the cost of slightly more latency in the tail. For embed and rerank, where cost is known up front, DRR is probably still the better choice.
 
 Charts and summaries for every run are in [results/](results/).
