@@ -56,3 +56,52 @@ func TestDoubleDeleteIsNoop(t *testing.T) {
 		t.Fatalf("unexpected tree state")
 	}
 }
+
+// item is ordered by key; each node keeps the smallest val in its subtree.
+type item struct{ key, val, min int }
+
+func TestAugmentedKeepsSubtreeMinimum(t *testing.T) {
+	rng := rand.New(rand.NewSource(2))
+	tr := NewAugmented(func(a, b *item) bool { return a.key < b.key }, func(n *Node[*item]) {
+		n.Value.min = n.Value.val
+		for _, c := range []*Node[*item]{n.Left(), n.Right()} {
+			if c != nil && c.Value.min < n.Value.min {
+				n.Value.min = c.Value.min
+			}
+		}
+	})
+	var brute func(n *Node[*item]) int
+	brute = func(n *Node[*item]) int {
+		m := n.Value.val
+		for _, c := range []*Node[*item]{n.Left(), n.Right()} {
+			if c != nil {
+				if cm := brute(c); cm < m {
+					m = cm
+				}
+			}
+		}
+		if n.Value.min != m {
+			t.Fatalf("node %d: summary %d, want %d", n.Value.key, n.Value.min, m)
+		}
+		return m
+	}
+	var nodes []*Node[*item]
+	for i := 0; i < 5000; i++ {
+		switch op := rng.Intn(4); {
+		case op == 0 && len(nodes) > 0:
+			j := rng.Intn(len(nodes))
+			tr.Delete(nodes[j])
+			nodes = append(nodes[:j], nodes[j+1:]...)
+		case op == 1 && len(nodes) > 0:
+			n := nodes[rng.Intn(len(nodes))]
+			n.Value.val = rng.Intn(10000)
+			tr.Fix(n)
+		default:
+			nodes = append(nodes, tr.Insert(&item{key: rng.Intn(1000), val: rng.Intn(10000)}))
+		}
+		tr.check()
+		if r := tr.Root(); r != nil {
+			brute(r)
+		}
+	}
+}

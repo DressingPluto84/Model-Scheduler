@@ -1,5 +1,10 @@
 // Package rbtree is a generic red-black tree (CLRS style, with a sentinel),
 // used by the EEVDF scheduler the same way Linux keeps its runqueue.
+//
+// A tree can be augmented, as Linux's rb_augmented trees are: each node
+// keeps a summary of its subtree (such as the subtree's smallest vruntime),
+// recomputed by a callback whenever the node's children change. Searches
+// can then skip whole subtrees.
 package rbtree
 
 type color bool
@@ -24,12 +29,69 @@ type Tree[T any] struct {
 	nil_ *Node[T]
 	less func(a, b T) bool
 	size int
+	// aug, when set, recomputes a node's subtree summary from the node
+	// itself and its children (Left and Right; nil when absent).
+	aug func(n *Node[T])
 }
 
 // New returns an empty tree ordered by less.
 func New[T any](less func(a, b T) bool) *Tree[T] {
 	s := &Node[T]{color: black}
 	return &Tree[T]{root: s, nil_: s, less: less}
+}
+
+// NewAugmented returns an empty tree ordered by less whose nodes keep a
+// subtree summary: aug is called on a node whenever its children change, so
+// it must recompute the summary from the node's own value and its children's
+// summaries. Call Fix after changing anything in a stored value that aug
+// reads.
+func NewAugmented[T any](less func(a, b T) bool, aug func(n *Node[T])) *Tree[T] {
+	t := New(less)
+	t.aug = aug
+	return t
+}
+
+// Root returns the root node, or nil if the tree is empty.
+func (t *Tree[T]) Root() *Node[T] {
+	if t.root == t.nil_ {
+		return nil
+	}
+	return t.root
+}
+
+// Left returns n's left child, or nil.
+func (n *Node[T]) Left() *Node[T] {
+	if n.left == n.tree.nil_ {
+		return nil
+	}
+	return n.left
+}
+
+// Right returns n's right child, or nil.
+func (n *Node[T]) Right() *Node[T] {
+	if n.right == n.tree.nil_ {
+		return nil
+	}
+	return n.right
+}
+
+// Fix recomputes the summaries from n up to the root, after something aug
+// reads in n's value changed. It doesn't move n, so the change must not
+// affect n's order.
+func (t *Tree[T]) Fix(n *Node[T]) {
+	if n != nil && n.tree == t {
+		t.up(n)
+	}
+}
+
+// up recomputes summaries from n to the root.
+func (t *Tree[T]) up(n *Node[T]) {
+	if t.aug == nil {
+		return
+	}
+	for ; n != t.nil_; n = n.parent {
+		t.aug(n)
+	}
 }
 
 // Len returns the number of elements.
@@ -57,6 +119,7 @@ func (t *Tree[T]) Insert(v T) *Node[T] {
 	default:
 		y.right = z
 	}
+	t.up(z)
 	t.insertFixup(z)
 	t.size++
 	return z
@@ -118,6 +181,9 @@ func (t *Tree[T]) Delete(z *Node[T]) {
 		y.left.parent = y
 		y.color = z.color
 	}
+	// Every subtree that lost z or gained y lies on the path from x's
+	// parent to the root (y, when it moved, is on it too).
+	t.up(x.parent)
 	if yOrig == black {
 		t.deleteFixup(x)
 	}
@@ -149,6 +215,10 @@ func (t *Tree[T]) leftRotate(x *Node[T]) {
 	}
 	y.left = x
 	x.parent = y
+	if t.aug != nil {
+		t.aug(x)
+		t.aug(y)
+	}
 }
 
 func (t *Tree[T]) rightRotate(x *Node[T]) {
@@ -168,6 +238,10 @@ func (t *Tree[T]) rightRotate(x *Node[T]) {
 	}
 	y.right = x
 	x.parent = y
+	if t.aug != nil {
+		t.aug(x)
+		t.aug(y)
+	}
 }
 
 func (t *Tree[T]) insertFixup(z *Node[T]) {
