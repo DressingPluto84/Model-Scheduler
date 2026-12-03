@@ -12,7 +12,9 @@ is sent, and latency is end to end with the 2s rerank target.
 MATRIX_MODEL=embed does the same for embed: the size axis is the median
 input length (200, 800, 2000 tokens) and the target is 3s.
 
-MATRIX_POLICIES sets the policies to compare (default fcfs,eevdf,drr).
+MATRIX_POLICIES sets the policies to compare (default tsplit,drr). The bench
+defaults to a lag cap of 2; the older matrices in results/ compared
+fcfs,eevdf,drr with no cap (MATRIX_POLICIES=fcfs,eevdf,drr ... -lag-cap 0).
 
 MATRIX_GRID=gpu4 picks the small grid used on the real GPU (1000-token
 prompts, burst 1 and 3, skew 0 and 1.5, one seed); gpu12 is the same at all
@@ -64,7 +66,7 @@ elif MODEL == "embed":
     # Median input tokens -> tenants, about twice what the embed GPU can serve.
     LOADS = {200: (1600, 3600), 800: (400, 900), 2000: (200, 450)}
 WORKERS = int(os.environ.get("MATRIX_WORKERS") or max(1, (os.cpu_count() or 4) - 2))
-POLICIES = os.environ.get("MATRIX_POLICIES", "fcfs,eevdf,drr").split(",")
+POLICIES = os.environ.get("MATRIX_POLICIES", "tsplit,drr").split(",")
 EXTRA = []  # extra bench flags from the command line
 COMMON = ["-sleeper=false", "-duration", "5m", "-llm-output-median", "130",
           "-premium-weight", "5000", "-free-weight", "1", "-policies", ",".join(POLICIES)]

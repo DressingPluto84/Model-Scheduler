@@ -51,6 +51,11 @@ func TestGoodputLowWhenOverloaded(t *testing.T) {
 }
 
 func TestTierLagSignUnderStrictPriority(t *testing.T) {
+	// Lag is measured against the weighted share, so use 3:1: at the default
+	// 5000:1 premium's share is nearly everything.
+	pw, fw := tenant.TierWeights[tenant.Premium], tenant.TierWeights[tenant.Free]
+	tenant.TierWeights[tenant.Premium], tenant.TierWeights[tenant.Free] = 3, 1
+	t.Cleanup(func() { tenant.TierWeights[tenant.Premium], tenant.TierWeights[tenant.Free] = pw, fw })
 	cfg := system.DefaultConfig()
 	cfg.Policy = "drr"
 	cfg.BillingEnabled = false

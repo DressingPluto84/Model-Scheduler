@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the FCFS vs EEVDF benchmark against the vLLM servers and saves the
-# report to $RESULTS_DIR. Extra arguments go to the bench binary, e.g.
+# Runs the benchmark (tsplit vs DRR unless -policies says otherwise) against
+# the vLLM servers and saves the report to $RESULTS_DIR. Extra arguments go to
+# the bench binary, e.g.
 #   deploy/runpod/run-bench.sh -duration 2m -kv-tokens 16384
 # Each policy runs for -duration of real time (default 10m, so ~21 min total).
 set -euo pipefail

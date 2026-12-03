@@ -7,10 +7,12 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DressingPluto84/Model-Scheduler/internal/httpapi"
 	"github.com/DressingPluto84/Model-Scheduler/internal/loop"
+	"github.com/DressingPluto84/Model-Scheduler/internal/sched"
 	"github.com/DressingPluto84/Model-Scheduler/internal/system"
 	"github.com/DressingPluto84/Model-Scheduler/internal/tenant"
 	"github.com/DressingPluto84/Model-Scheduler/internal/vllm"
@@ -19,19 +21,26 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	tenantsPath := flag.String("tenants", "tenants.json", "JSON file listing tenants and their tiers")
-	policy := flag.String("policy", "eevdf", "scheduling policy: fcfs, eevdf or drr")
-	rerankPairs := flag.Bool("rerank-pairs", false, "split each rerank request into one scheduler request per doc-query pair (default: one job)")
+	cfg := system.DefaultConfig()
+	flag.StringVar(&cfg.Policy, "policy", cfg.Policy, "scheduling policy: "+strings.Join(sched.Policies, ", "))
+	flag.Float64Var(&cfg.PolicyOptions.EEVDFLagCap, "lag-cap", cfg.PolicyOptions.EEVDFLagCap,
+		"eevdf, teevdf, split and tsplit: keep each tenant's vruntime within this many times the arriving request's input tokens of its fair share; 0 = no cap")
+	pw := flag.Float64("premium-weight", tenant.TierWeights[tenant.Premium], "EEVDF weight for premium tenants")
+	fw := flag.Float64("free-weight", tenant.TierWeights[tenant.Free], "EEVDF weight for free tenants")
+	rerankPairs := flag.Bool("rerank-pairs", false, "split each rerank request into one scheduler request per doc-query pair (default: one job; not with teevdf or tsplit)")
 	backend := flag.String("backend", "sim", "GPU backend: sim or vllm")
 	vcfg := vllm.DefaultConfig()
 	vcfg.AddFlags(flag.CommandLine)
 	flag.Parse()
+	if *pw <= 0 || *fw <= 0 {
+		log.Fatal("weights must be positive")
+	}
+	tenant.TierWeights[tenant.Premium], tenant.TierWeights[tenant.Free] = *pw, *fw
 
 	reg, err := tenant.LoadRegistry(*tenantsPath)
 	if err != nil {
 		log.Fatalf("load tenants: %v", err)
 	}
-	cfg := system.DefaultConfig()
-	cfg.Policy = *policy
 	cfg.RerankPairs = *rerankPairs
 
 	lp := loop.NewReal()

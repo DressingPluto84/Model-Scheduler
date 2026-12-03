@@ -48,10 +48,13 @@ func (t *Tenant) RateLimit(ep Endpoint) int {
 	return int(math.Ceil(float64(base) * t.QuotaScale))
 }
 
-// TierWeights are the EEVDF weights per tier: 3 for premium, 1 for free.
-// Only the ratio between them matters. Benchmarks may change these before a
-// run; nothing else should.
-var TierWeights = map[Tier]float64{Premium: 3, Free: 1}
+// TierWeights are the EEVDF weights per tier: 5000 for premium, 1 for free.
+// Only the ratio between them matters. It is high because the chosen policy
+// (tsplit) never puts the tiers in one queue, and in a mixed EEVDF queue free
+// reaches the GPU through eligibility rather than its weight (100000:1
+// changed almost nothing). Benchmarks may change these before a run; nothing
+// else should.
+var TierWeights = map[Tier]float64{Premium: 5000, Free: 1}
 
 // Weight is the tenant's EEVDF weight.
 func (t *Tenant) Weight() float64 { return TierWeights[t.Tier] }

@@ -1,12 +1,20 @@
 # Results
 
-Benchmarks comparing three scheduling policies on multi-tenant LLM and rerank
+Benchmarks comparing scheduling policies on multi-tenant LLM, rerank and embed
 traffic:
 
 - **fcfs**: first come, first served (baseline).
 - **eevdf**: one EEVDF queue over all tenants, premium:free weights 5000:1
-  unless noted.
-- **drr**: deficit round robin with tiers in strict priority order.
+  unless noted, no lag cap unless noted.
+- **split**: one EEVDF per tier, premium in strict priority, lag cap 2.
+- **tsplit**: `split` with one tree node per tenant (FIFO per tenant). The
+  chosen design and the default.
+- **drr**: deficit round robin with tiers in strict priority order (the main
+  baseline).
+
+Sections 1–5 compare the original single-queue EEVDF with DRR. Section 6 is how
+the design moved from there to `tsplit`, and section 7 is `tsplit` on the real
+GPU.
 
 Each folder holds the charts and a `summary.csv` (one row per run, policy and
 tier). The raw per-run reports aren't in git; `scripts/matrix.py` regenerates
@@ -17,7 +25,8 @@ them from the same settings and seeds.
 - **Hardware model.** The simulated GPUs are calibrated to one L40S running
   Qwen2.5-7B, bge-base and bge-reranker-v2-m3 (see `deploy/runpod/profile.py`).
   At the two loads checked on the real GPU, the simulator matched its
-  inter-token latency and per-tier token ratios.
+  inter-token latency and per-tier token ratios. At heavier loads and longer
+  prompts it is optimistic (sections 5 and 7).
 - **Load.** Each matrix runs at about twice what its model can serve, so the
   scheduler's choice is actually tested. "Contested picks" in each chart title is
   the share of picks made while two or more tenants had requests waiting.
@@ -29,16 +38,24 @@ them from the same settings and seeds.
 - **Reading the tables.** "eevdf better / tie / drr better" counts settings out
   of 27; a tie is within 5% (latency) or 5 points (SLO attainment).
 
-Reproduce a matrix with, for example:
+The matrix now compares `tsplit,drr` with a lag cap of 2 by default. Reproduce
+the original matrices (sections 1–4) with the old policies and no cap, for
+example:
 
 ```bash
-python3 scripts/matrix.py run results/matrix
+MATRIX_POLICIES=fcfs,eevdf,drr python3 scripts/matrix.py run scratch/matrix -lag-cap 0
 ```
 ```bash
-MATRIX_MODEL=rerank python3 scripts/matrix.py run results/matrix-rerank
+MATRIX_MODEL=rerank MATRIX_POLICIES=fcfs,eevdf,drr python3 scripts/matrix.py run scratch/matrix-rerank -lag-cap 0
 ```
 ```bash
-MATRIX_MODEL=embed python3 scripts/matrix.py run results/matrix-embed
+MATRIX_MODEL=embed MATRIX_POLICIES=fcfs,eevdf,drr python3 scripts/matrix.py run scratch/matrix-embed -lag-cap 0
+```
+
+Run the current design against DRR:
+
+```bash
+python3 scripts/matrix.py run scratch/matrix-tsplit
 ```
 
 ## 1. LLM under heavy load — [`matrix/`](matrix/)
@@ -150,14 +167,124 @@ heavy premium tenants whose vruntime runs ahead and who then wait.
   (premium p99 2–13× the simulator's): the simulator was calibrated with
   300-token prompts and underestimates long prompts.
 
+## 6. From EEVDF to tsplit (simulator) — [`matrix-tsplit/`](matrix-tsplit/), [`matrix-rerank-cap/`](matrix-rerank-cap/), [`matrix-rerank-tsplit/`](matrix-rerank-tsplit/), [`matrix-embed-split/`](matrix-embed-split/)
+
+The same 27-setting matrices, three seeds each. Every column is that policy
+against DRR in the same runs: better / tie / worse, then the median premium p99
+ratio for the three sizes.
+
+| LLM vs DRR | eevdf | eevdf + lag cap | teevdf + cap | split + cap | **tsplit + cap** |
+|---|---|---|---|---|---|
+| Premium p50 | 17 / 10 / 0 | 14 / 13 / 0 | 9 / 18 / 0 | 19 / 8 / 0 | **17 / 10 / 0** |
+| Premium p99 | 0 / 2 / 25 | 1 / 8 / 18 | 1 / 8 / 18 | 0 / 11 / 16 | **0 / 17 / 10** |
+| Premium p99.9 | 0 / 1 / 26 | 0 / 6 / 21 | 0 / 6 / 21 | 1 / 10 / 16 | **1 / 16 / 10** |
+| Premium first token within 2s | 1 / 26 / 0 | 0 / 27 / 0 | 0 / 27 / 0 | 5 / 22 / 0 | **2 / 25 / 0** |
+| Free first token within 2s | 15 / 12 / 0 | 20 / 7 / 0 | 19 / 8 / 0 | 9 / 18 / 0 | **8 / 19 / 0** |
+| Premium p99 ratio (300 / 1,000 / 2,000) | 1.26 / 1.23 / 1.14 | 1.33 / 1.17 / 1.04 | 1.22 / 1.12 / 1.06 | 1.07 / 1.06 / 1.05 | **1.02 / 1.03 / 1.05** |
+
+The `eevdf` column is section 1's runs; the others are one later set of runs
+([`matrix-tsplit/`](matrix-tsplit/), all five policies with the lag cap).
+
+![LLM premium time to first token, all policies](matrix-tsplit/llm-ttft-premium.png)
+
+The rerank columns come from section 3's runs, [`matrix-rerank-cap/`](matrix-rerank-cap/)
+and [`matrix-rerank-tsplit/`](matrix-rerank-tsplit/); embed from section 4's and
+[`matrix-embed-split/`](matrix-embed-split/).
+
+| Rerank vs DRR | eevdf | eevdf + cap | split + cap | **tsplit + cap** |
+|---|---|---|---|---|
+| Premium p50 | 3 / 24 / 0 | 0 / 19 / 8 | 4 / 23 / 0 | **3 / 24 / 0** |
+| Premium p99 | 0 / 5 / 22 | 2 / 9 / 16 | 2 / 11 / 14 | **2 / 11 / 14** |
+| Premium p99.9 | 0 / 1 / 26 | 0 / 9 / 18 | 0 / 13 / 14 | **0 / 14 / 13** |
+| Free finished within 2s | 12 / 15 / 0 | 15 / 12 / 0 | 7 / 20 / 0 | **7 / 20 / 0** |
+| Premium p99 ratio (2–6 / 4–16 / 16–32 docs) | 1.00 / 1.13 / 1.42 | 1.00 / 1.20 / 1.18 | 1.00 / 1.08 / 1.14 | **0.99 / 1.08 / 1.14** |
+
+| Embed vs DRR | eevdf | **split + cap** |
+|---|---|---|
+| Premium p50 | 17 / 10 / 0 | **21 / 6 / 0** |
+| Premium p99 | 0 / 1 / 26 | **2 / 6 / 19** |
+| Premium p99.9 | 1 / 1 / 25 | **2 / 8 / 17** |
+| Premium finished within 3s | 0 / 19 / 8 | **2 / 25 / 0** |
+| Premium p99 ratio (200 / 800 / 2,000 tokens) | 3.03 / 1.62 / 1.70 | **1.14 / 1.09 / 1.06** |
+
+Embed hasn't been run with `tsplit`; `split` and `tsplit` pick the same
+requests apart from cancellations, which embed doesn't have.
+
+**What each step fixed:**
+
+- **The cause.** Per-request samples showed EEVDF's premium tail is tenants
+  already ahead of their share, not large requests. Eligibility is absolute: a
+  tenant a few hundred tokens ahead waits in places DRR's rotation would have
+  come back to it.
+- **Lag cap** (Linux's: vruntime kept within 2 × the arriving request of the
+  eligibility line). Shortens the rerank tail and gives free much more service;
+  small LLM gain.
+- **Split per tier** (premium in strict priority, each tier's eligibility over
+  its own tenants). The big step: free tenants no longer move premium's
+  eligibility line, and LLM premium p99 drops to about 1.05× DRR's. It also
+  fixes embed's SLO losses.
+- **Tenant nodes** (one node per tenant, FIFO within it, augmented red-black
+  tree, running sums). Slightly shorter tail again (LLM p99 1.02–1.05×), and
+  O(log n): about 3–4µs per request at 1k–100k tenants, against 1–3µs for DRR
+  and 56µs (1k) to 650µs (10k) for `split`'s per-request tree.
+
+**Where the remaining tail comes from** (per-request profile of `tsplit` vs
+DRR, all 27 LLM settings): 94–100% of `tsplit`'s slowest 1% (Poisson
+arrivals) are tenants ahead of their share on arrival, typically by one or two
+requests' worth of tokens, and large prompts are over-represented because size
+is part of the deadline. Under heavy bursts the two tie. This is the cost of
+size-aware deadlines with strict eligibility, and buys the faster median.
+
+## 7. tsplit vs DRR on the L40S — [`matrix-gpu12/`](matrix-gpu12/), [`matrix-gpu12-sim/`](matrix-gpu12-sim/)
+
+The 12-setting LLM matrix (300, 1,000 and 2,000-token prompts at the same
+tenant counts as section 1; burst 1 and 3; skew 0 and 1.5; one seed; 5 minutes
+per policy) on one L40S, with embed and rerank traffic running alongside.
+[`matrix-gpu12-sim/`](matrix-gpu12-sim/) is the simulator's prediction for the
+same settings.
+
+![tsplit vs DRR on the L40S, premium time to first token](matrix-gpu12/llm-ttft-premium.png)
+
+| Premium time to first token | tsplit better / tie / drr better |
+|---|---|
+| p50 | 10 / 2 / 0 (ratio 0.82–0.97 in all 12) |
+| p99 | 2 / 7 / 3 |
+| p99.9 | 3 / 4 / 5 |
+| First token within 2s | 6 / 6 / 0 |
+| **Free** first token within 2s | 0 / 12 / 0 |
+
+| Setting | Premium p99, tsplit / drr | Premium within 2s, tsplit / drr |
+|---|---|---|
+| 300 / b1 / s0 | 16.3s / 19.9s | 81 / 75% |
+| 1000 / b1 / s0 | 23.5s / 22.7s | 23 / 9% |
+| 1000 / b3 / s0 | 68.3s / 61.9s | 21 / 16% |
+| 2000 / b1 / s0 | 10.3s / 8.4s | 7 / 4% |
+| 2000 / b3 / s1.5 | 72.6s / 70.6s | 3 / 2% |
+
+Compared with section 5 (single-queue EEVDF, which lost premium p99 in all four
+settings by 1.08–1.53×), `tsplit` keeps DRR's tail within about 5% in most
+settings while winning the median everywhere.
+
+**The simulator was optimistic.** The same 12 settings in the simulator gave
+premium within 2s of 36–99%, against 3–81% on the L40S, and a premium p99 2–20×
+shorter. In the vLLM logs, LLM steps took about 180ms with about 250 requests
+running, against about 86ms predicted by the isolated profile and about 147ms
+by the simulator. The likely cause is embed and rerank sharing the GPU, which
+the simulator treats as separate GPUs. The ranking of the policies held anyway.
+
 ## Takeaways
 
-- Under heavy load, EEVDF at a high premium weight matches DRR on premium SLO
-  attainment for the LLM and rerank.
-- DRR consistently has the shorter premium tail (p99, p99.9), most of all for
-  large rerank jobs and for small embed jobs with skew.
-- Embed with tenant skew is the one case where EEVDF also loses premium SLO
-  attainment.
-- EEVDF consistently gives free tenants more service and premium a slightly
-  faster median.
+- `tsplit` (EEVDF per tier, tenant nodes, lag cap 2) is the chosen design: a
+  faster premium median than DRR everywhere, premium SLO attainment as good or
+  better, more service for free, and a premium tail within about 5% of DRR's
+  for the LLM (8–14% for large rerank jobs).
+- The original single-queue EEVDF lost the premium tail by 1.1–1.3× (LLM) and
+  up to 3× (small embed jobs with skew). The fix was isolation: per-tier
+  queues, a bounded lag and per-tenant FIFO, which is what makes DRR's tail
+  short.
+- The tail gap that remains is inherent to size-aware deadlines with strict
+  eligibility; we take it for the better median.
+- `tsplit` costs O(log n), about 3–4µs per request at up to 100k tenants.
 - FCFS fails premium under load in every setting.
+- The simulator ranks policies the same way as the L40S but underestimates
+  latency under heavy, mixed load.

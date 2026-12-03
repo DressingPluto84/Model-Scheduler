@@ -46,14 +46,15 @@ func main() {
 	// Billing is off by default: at rate-limit intensity the 24h caps run out
 	// within minutes and most traffic becomes 429s, which hides the scheduler.
 	billing := flag.Bool("billing", false, "enforce the 24h billing caps")
-	rerankPairs := flag.Bool("rerank-pairs", false, "split each rerank request into one scheduler request per doc-query pair (default: one job)")
+	rerankPairs := flag.Bool("rerank-pairs", false, "split each rerank request into one scheduler request per doc-query pair (default: one job; not with teevdf or tsplit)")
 	rerankPerToken := flag.Duration("rerank-per-token", system.DefaultConfig().Rerank.PerToken, "simulated rerank GPU time per input token")
 	depth := flag.Int("dispatch-depth", system.DefaultConfig().DispatchDepth, "dispatch queue depth")
 	flag.Float64Var(&pw, "premium-weight", tenant.TierWeights[tenant.Premium], "EEVDF weight for premium tenants")
 	flag.Float64Var(&fw, "free-weight", tenant.TierWeights[tenant.Free], "EEVDF weight for free tenants")
-	policies := flag.String("policies", "fcfs,eevdf,drr", "comma-separated policies to compare: "+strings.Join(sched.Policies, ", "))
-	lagCap := flag.Float64("lag-cap", 0, "eevdf, teevdf, split and tsplit: keep each tenant's vruntime within this many times the arriving request's input tokens of its fair share (Linux uses 2); 0 = no cap")
-	drrQuantum := flag.Int("drr-quantum", 4096, "drr quantum in tokens for embed and rerank (LLM uses 1 request)")
+	policies := flag.String("policies", "tsplit,drr", "comma-separated policies to compare: "+strings.Join(sched.Policies, ", "))
+	defaults := system.DefaultConfig().PolicyOptions
+	lagCap := flag.Float64("lag-cap", defaults.EEVDFLagCap, "eevdf, teevdf, split and tsplit: keep each tenant's vruntime within this many times the arriving request's input tokens of its fair share (Linux uses 2); 0 = no cap")
+	drrQuantum := flag.Int("drr-quantum", defaults.DRRTokenQuantum, "drr quantum in tokens for embed and rerank (LLM uses 1 request)")
 	resetFactor := flag.Float64("reset-factor", 0,
 		"reset a model's vruntimes when premium:free service per tenant exceeds this × the weight ratio (0 = off)")
 	resetMin := flag.Int64("reset-min-tokens", 20000, "tokens served on a model after a reset before the ratio is checked again")

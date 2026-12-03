@@ -59,7 +59,17 @@ func (h *harness) submit(t *tenant.Tenant, input int) *Request {
 	return r
 }
 
+// withWeights sets the tier weights for one test.
+func withWeights(t *testing.T, premium, free float64) {
+	old := map[tenant.Tier]float64{tenant.Premium: tenant.TierWeights[tenant.Premium], tenant.Free: tenant.TierWeights[tenant.Free]}
+	tenant.TierWeights[tenant.Premium], tenant.TierWeights[tenant.Free] = premium, free
+	t.Cleanup(func() {
+		tenant.TierWeights[tenant.Premium], tenant.TierWeights[tenant.Free] = old[tenant.Premium], old[tenant.Free]
+	})
+}
+
 func TestEEVDFWeightedShare(t *testing.T) {
+	withWeights(t, 3, 1)
 	h := newHarness(NewEEVDF(), 100, 1)
 	prem := &tenant.Tenant{ID: "p", Tier: tenant.Premium}
 	free := &tenant.Tenant{ID: "f", Tier: tenant.Free}
@@ -91,6 +101,7 @@ func TestFCFSIgnoresWeights(t *testing.T) {
 }
 
 func TestWakingTenantIsLifted(t *testing.T) {
+	withWeights(t, 3, 1)
 	h := newHarness(NewEEVDF(), 100, 1)
 	a := &tenant.Tenant{ID: "a", Tier: tenant.Free}
 	b := &tenant.Tenant{ID: "b", Tier: tenant.Premium}

@@ -324,7 +324,7 @@ func Print(out io.Writer, reports ...*Report) {
 	}
 	def := DefaultWorkload()
 	if c := reports[0].LagCap; c > 0 {
-		burst += fmt.Sprintf(" · eevdf lag cap %g× request", c)
+		burst += fmt.Sprintf(" · lag cap %g× request", c)
 	}
 	if w.LLMInputMedian != def.LLMInputMedian || w.LLMOutputMedian != def.LLMOutputMedian {
 		burst += fmt.Sprintf(" · LLM median %g in / %g out", w.LLMInputMedian, w.LLMOutputMedian)

@@ -19,7 +19,7 @@ import (
 type Config struct {
 	// Policy is the scheduling policy: one of sched.Policies.
 	Policy string
-	// PolicyOptions configures the drr policy.
+	// PolicyOptions configures DRR's quantum and the EEVDF lag cap.
 	PolicyOptions sched.PolicyOptions
 	// DispatchDepth is the size of each scheduler's dispatch queue.
 	DispatchDepth int
@@ -46,7 +46,9 @@ type Config struct {
 	Rerank gpu.BatchConfig
 }
 
-// DefaultConfig returns the MVP defaults. The simulated GPUs are calibrated
+// DefaultConfig returns the MVP defaults. The policy is tsplit (one
+// tenant-node EEVDF per tier, premium in strict priority) with a lag cap of
+// 2 × the arriving request. The simulated GPUs are calibrated
 // to one L40S running Qwen2.5-7B, bge-base and bge-reranker-v2-m3 with a
 // 70/10/10 memory split (measured with deploy/runpod/profile.py):
 //
@@ -58,8 +60,8 @@ type Config struct {
 //     share one GPU, and alone a step at 256 sequences takes only 40ms.
 func DefaultConfig() Config {
 	return Config{
-		Policy:           "eevdf",
-		PolicyOptions:    sched.PolicyOptions{DRRTokenQuantum: 4096},
+		Policy:           "tsplit",
+		PolicyOptions:    sched.PolicyOptions{DRRTokenQuantum: 4096, EEVDFLagCap: 2},
 		DispatchDepth:    4,
 		IdleTimeout:      30 * time.Second,
 		BillingWindow:    24 * time.Hour,
@@ -138,6 +140,9 @@ func New(lp loop.Loop, tenants *tenant.Registry, cfg Config, gpus GPUs) (*System
 	}
 	if cfg.DefaultMaxTokens < 1 || cfg.DefaultMaxTokens > tenant.MaxOutputTokens {
 		return nil, fmt.Errorf("DefaultMaxTokens must be in [1, %d]", tenant.MaxOutputTokens)
+	}
+	if cfg.RerankPairs && (cfg.Policy == "teevdf" || cfg.Policy == "tsplit") {
+		return nil, fmt.Errorf("%s doesn't support rerank pairs; use another policy or leave RerankPairs off", cfg.Policy)
 	}
 	s := &System{
 		cfg:     cfg,

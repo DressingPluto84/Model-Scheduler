@@ -78,7 +78,7 @@ Start with a short run. It takes about 5 minutes:
 bash deploy/runpod/run-bench.sh -duration 2m -kv-tokens 16384 -embed-batch-tokens 4096 -rerank-batch-tokens 4096
 ```
 
-An L40S has much more KV cache than this workload needs, so by default nothing ever queues and FCFS and EEVDF come out the same. The `-kv-tokens` and `-batch-tokens` flags shrink the budgets the scheduler admits against, so queues build up. Check that LLM time to first token is in seconds, not milliseconds. If it isn't, lower `-kv-tokens` further or add tenants, for example `-free 60 -premium 20`.
+An L40S has much more KV cache than this workload needs, so by default nothing ever queues and the policies (tsplit and DRR unless you pass `-policies`) come out the same. The `-kv-tokens` and `-batch-tokens` flags shrink the budgets the scheduler admits against, so queues build up. Check that LLM time to first token is in seconds, not milliseconds. If it isn't, lower `-kv-tokens` further or add tenants, for example `-free 60 -premium 20`.
 
 Once the short run shows queueing, do the full run. It takes about 21 minutes:
 
@@ -86,10 +86,31 @@ Once the short run shows queueing, do the full run. It takes about 21 minutes:
 bash deploy/runpod/run-bench.sh -kv-tokens 16384 -embed-batch-tokens 4096 -rerank-batch-tokens 4096
 ```
 
+For a matrix of workload shapes at heavy load (no budget flags needed: the
+tenant counts are high enough to queue), run `run-matrix.sh`. The 4-setting
+grid takes about 45 minutes and the 12-setting one about 2 hours 10 minutes:
+
+```bash
+MATRIX_GRID=gpu12 MATRIX_KEEP_SAMPLES=1 bash deploy/runpod/run-matrix.sh
+```
+
+Then profile the GPU's speeds for the simulator (about 3 minutes, with the
+vLLM servers up and nothing else running):
+
+```bash
+source deploy/runpod/env.sh && python deploy/runpod/profile.py > /workspace/logs/profile.log
+```
+
 Reports are saved to `/workspace/results`. Copy them to your Mac:
 
 ```bash
-rsync -az -e "ssh -p <port>" root@<pod-ip>:/workspace/results/ ./results/
+rsync -az -e "ssh -p <port>" root@<pod-ip>:/workspace/results/ ./scratch/
+```
+
+Chart a matrix locally:
+
+```bash
+python3 scripts/matrix.py plot scratch/matrix-gpu12
 ```
 
 To serve real traffic instead of benchmarking, run the HTTP server on :8080:

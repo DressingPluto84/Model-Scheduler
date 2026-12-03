@@ -8,7 +8,7 @@ Client → API gateway → services (embed, rerank, LLM) → schedulers (embed, 
 - GPUs also return token counts to the services for VTC accounting.
 - Services send those counts to the schedulers.
 - Source of truth for token counts: the services are the source of truth for token counts.
-- There is currently only 1 GPU per model, and for the MVP's sake we assume the GPUs will always be saturated.
+- There is currently only 1 GPU per model, and for the MVP's sake we assume the GPUs will always be saturated. On the real deployment the three models share one L40S.
 
 ## Implementation (MVP)
 
@@ -33,37 +33,49 @@ We will have standard rate limiting procedures in the API gateway. The granulari
 
 ## Services
 
-These services all enforce token limits, which depend on customer status. A rerank request is scheduled and run as a single job. Its input is the sum over its doc-query pairs, since the query is read once per document. Splitting it into one request per pair is available as an option (`-rerank-pairs`), but it is off by default.
+These services all enforce token limits, which depend on customer status. A rerank request is scheduled and run as a single job. Its input is the sum over its doc-query pairs, since the query is read once per document. Splitting it into one request per pair is available as an option (`-rerank-pairs`, not with `tsplit`), but it is off by default.
 
 Only the LLM service streams; it streams tokens via websocket to the clients that sent the requests. Embed and rerank return a single response.
 
 ## Schedulers
 
-Each scheduler runs EEVDF. Input tokens are weighted as 1, and output tokens (if any) are weighted as 2. Weights are based on premium vs. free requests, with w = 3 for premium and w = 1 for free. We use VTC accounting methods for tokens.
+Each model has its own scheduler running `tsplit`: one EEVDF per tier, with the tiers in strict priority order (a free request is picked only when no premium request is queued). Input tokens are weighted as 1, and output tokens (if any) are weighted as 2. Weights are 5000 for premium and 1 for free; with the tiers in separate queues the weight only matters to the other policies, which mix tiers. We use VTC accounting methods for tokens.
 
 ```
 vruntime             = input + 2 × output, for all tokens processed on this model all time
-virtual time for job = num input tokens (summed over doc-query pairs for rerank) / weight
 used                 = vruntime / weight
-eligible            -> vruntime <= sum of system vruntime × (w_i / sum of all w)
-                       (both sums over enqueued clients)
-deadline             = used + num input / weight
-choose smallest deadline of eligible
+eligible            -> used <= Σ vruntime / Σ weight
+                       (both sums over the enqueued tenants of the same tier)
+deadline             = used + (queued input + num input) / weight
+lag cap              -> on arrival, vruntime is clamped to within
+                        2 × the request's input tokens of the eligibility line
+choose smallest deadline of eligible, else smallest deadline
 ```
 
 - vruntime is tracked per model: each scheduler (embed, rerank, LLM) keeps its own vruntime for each tenant, so heavy use of one model doesn't lower a tenant's priority on the others. Billing still counts the sum over all models.
-- When reranks are split into pairs (`-rerank-pairs`), all pairs of a rerank request share one deadline, computed from the whole request's input tokens (`used + total input / weight`). Once the first pair is picked, the rest of the request's pairs are picked next, so a rerank request is scheduled like one job of its full size but still runs as small pairs.
-- The scheduler queues requests, and each request carries the values from its client that we need to make decisions (vruntime, weight).
-- The deadline uses only input tokens for now.
+- The lag cap is Linux's: a tenant can't build up more than about two requests' worth of credit or debt against its tier. Without it, one large early request could keep a premium tenant ineligible long after it stopped being heavy.
+- The deadline uses only input tokens.
 - Input tokens are charged when a job is admitted to the GPU. This prevents someone from being charged for a request that never actually ran.
 
-For a given GPU decoding, we batch our writes for VTC accounting, incrementing vruntime in batches of k tokens generated (k could be around 32) until no more tokens are generated, flushing when done (on completion or cancellation).
+For a given GPU decoding, we batch our writes for VTC accounting, incrementing vruntime in batches of k tokens generated (k = 32) until no more tokens are generated, flushing when done (on completion or cancellation).
 
-We will store the requests in an RB tree, as is done in Linux. Clients that return after some time come back at the max of their current vruntime and their minimum eligible value (sum of system vruntime × w_i / sum of all w). A tenant leaves a model's scheduler either by not making requests to that model for a while (an idle timeout, defaulting to 30s with nothing queued or running there) or by disconnecting and coming back.
+Clients that return after some time come back at the max of their current vruntime and the eligibility line. A tenant leaves a model's scheduler either by not making requests to that model for a while (an idle timeout, defaulting to 30s with nothing queued or running there) or by disconnecting and coming back.
 
-### Why one EEVDF queue
+### Tenant nodes
 
-Under heavy load, one EEVDF queue over every tenant leans toward premium: almost every tenant is eligible, so the deadline decides, and a premium deadline is 3× smaller. We tried splitting premium and free into separate queues to keep the weight ratio exact, but we went with plain EEVDF. Free tier users don't pay their share of what they get access to, so plain EEVDF works better for the metrics that actually make a business run.
+As in Linux, which keeps one tree node per task rather than per unit of work, each tier's tree has one node per tenant with queued requests, keyed by the deadline of its oldest request. A tenant's own requests wait behind it in arrival order (FIFO), as in DRR.
+
+- The tree is an augmented red-black tree: each node also records the lowest `used` in its subtree, so the earliest-deadline eligible tenant is found in O(log n) by skipping subtrees with nobody eligible (Linux's `pick_eevdf`).
+- A charge changes a tenant's vruntime but not its key, so it only refreshes the summaries on the path to the root.
+- The eligibility line comes from running per-tier sums the scheduler updates on every charge, rather than a pass over every tenant.
+- Per request, this costs about 3–4µs at 1k–100k tenants, against 1–3µs for DRR (`go test ./internal/sched -bench LLMRequest`).
+- Rerank pairs (`-rerank-pairs`) aren't supported with tenant nodes; they are off by default.
+
+### How we got here
+
+We started with one EEVDF queue over every tenant. It matched DRR on premium SLO attainment and gave a faster median and much more service to free, but its premium tail was 1.1–1.3× DRR's (up to 3× for small embed jobs with skew). The tail was tenants slightly ahead of their share: eligibility is absolute, so even a little extra vruntime makes a tenant wait in places DRR would have come back to it. The lag cap bounds that lead; splitting the tiers stops free tenants from moving premium's eligibility line; and tenant nodes give each tenant FIFO isolation like DRR's per-tenant queues. Together they bring the LLM premium p99 to within about 5% of DRR's while keeping the faster median. The full history is in [results/README.md](results/README.md) and [ideas.md](ideas.md).
+
+The other policies stay available for comparison: `fcfs`, `eevdf` (one queue, per-request nodes), `teevdf` (one queue, tenant nodes), `split` (per tier, per-request nodes) and `drr`.
 
 ### Dispatch queue
 
@@ -118,7 +130,7 @@ If a client disconnects, the rest of the job is aborted off of the GPU, and the 
 - Hitting limits for token usage and num requests
 - Hitting limits for request sizes
 - Client comes alive after sleep
-- Benchmark against FCFS and against deficit round robin (`drr`): higher tiers are served first, DRR between the tenants of a tier (LLM costs 1 per request with a quantum of 1; embed and rerank cost their input tokens with a quantum of about one batch), and FIFO within a tenant. Tiers are in strict priority, so under sustained overload free gets almost nothing. Open-source schedulers may be added later.
+- Benchmark against deficit round robin (`drr`, the main baseline) and FCFS: higher tiers are served first, DRR between the tenants of a tier (LLM costs 1 per request with a quantum of 1; embed and rerank cost their input tokens with a quantum of about one batch, 4096 tokens), and FIFO within a tenant. Tiers are in strict priority, so under sustained overload free gets almost nothing. Open-source schedulers may be added later.
 
 ### Benchmark metrics
 

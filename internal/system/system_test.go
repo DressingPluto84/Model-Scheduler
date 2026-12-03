@@ -205,6 +205,7 @@ func TestOversizedRerankRunsAlone(t *testing.T) {
 
 func TestRerankCancelDropsUncomputedPairs(t *testing.T) {
 	cfg := DefaultConfig()
+	cfg.Policy = "eevdf" // tsplit doesn't support pairs
 	cfg.RerankPairs = true
 	cfg.Rerank.MaxBatchTokens = 4096
 	sys, lp := newTestSystemWith(t, cfg)
@@ -235,5 +236,20 @@ func TestRerankCancelDropsUncomputedPairs(t *testing.T) {
 	}
 	if sys.Ledger().Inflight(prem) != 0 {
 		t.Fatalf("inflight %d after cancel", sys.Ledger().Inflight(prem))
+	}
+}
+
+func TestTenantNodePoliciesRejectRerankPairs(t *testing.T) {
+	for _, policy := range []string{"teevdf", "tsplit"} {
+		cfg := DefaultConfig()
+		cfg.Policy = policy
+		cfg.RerankPairs = true
+		reg, err := tenant.NewRegistry(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(loop.NewSim(time.Unix(0, 0)), reg, cfg, GPUs{}); err == nil {
+			t.Errorf("%s with rerank pairs: want an error", policy)
+		}
 	}
 }

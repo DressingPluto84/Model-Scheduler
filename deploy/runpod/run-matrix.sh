@@ -4,8 +4,7 @@
 # 1000-token prompts at 40 premium + 90 free, burst 1 and 3 x skew 0 and 1.5;
 # gpu12 adds 300- and 2000-token prompts). MATRIX_POLICIES and
 # MATRIX_KEEP_SAMPLES pass through, e.g.
-#   MATRIX_GRID=gpu12 MATRIX_POLICIES=tsplit,drr MATRIX_KEEP_SAMPLES=1 \
-#     deploy/runpod/run-matrix.sh -lag-cap 2
+#   MATRIX_GRID=gpu12 MATRIX_KEEP_SAMPLES=1 deploy/runpod/run-matrix.sh
 # Results go to $RESULTS_DIR/matrix-$MATRIX_GRID; copy the folder back and run
 # `python3 scripts/matrix.py plot <dir>` locally for the charts. Extra
 # arguments go to every bench run. Rerunning skips finished settings.
