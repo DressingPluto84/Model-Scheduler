@@ -471,7 +471,7 @@ func (g *generator) e2eSLO(key statKey, reason sched.DoneReason, d, target time.
 
 // info describes the request about to be submitted, for the samples file.
 func (g *generator) info(input int) reqInfo {
-	ri := reqInfo{tenant: g.st.t.ID, input: input}
+	ri := reqInfo{tenant: g.st.t.ID, input: input, arrival: g.lp.Now().Sub(g.start)}
 	if g.w.Ahead {
 		ri.ahead = g.sys.Scheduler(g.ep).Ahead(g.st.t)
 	}
