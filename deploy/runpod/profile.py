@@ -5,7 +5,10 @@ Run on the pod with the three servers up and nothing else using the GPU:
     source deploy/runpod/env.sh && python deploy/runpod/profile.py
 
 It fits the same formulas the simulated GPUs use (internal/gpu) and prints
-the values to put in system.DefaultConfig:
+the values to put in system.DefaultConfig. It also measures what the
+simulator doesn't model yet: decode step time with longer contexts (1000-
+and 2000-token prompts), and how long a burst of long prompts stalls a
+running batch.
 
     embed / rerank batch:  Base + PerToken x tokens in flight
     LLM decode step:       StepBase + DecodePerSeq x running sequences
@@ -113,21 +116,40 @@ async def stream(session, prompt, out, stamps):
                 stamps.append(time.perf_counter())
 
 
-async def profile_decode(session, rng):
+async def profile_decode(session, rng, prompt=300, batches=(1, 16, 64, 128, 256)):
     # B streams of 128 tokens each; the step time is the gap between tokens in
     # the middle of the run, when all B are decoding together.
     xs, ys = [], []
-    for b in (1, 16, 64, 128, 256):
+    for b in batches:
         all_stamps = [[] for _ in range(b)]
-        await asyncio.gather(*[stream(session, text(rng, 300), 128, s) for s in all_stamps])
+        await asyncio.gather(*[stream(session, text(rng, prompt), 128, s) for s in all_stamps])
         gaps = []
         for s in all_stamps:
             mid = s[len(s) // 4: 3 * len(s) // 4]
             gaps += [y - x for x, y in zip(mid, mid[1:])]
         xs.append(b)
         ys.append(statistics.median(gaps))
-        print(f"  decode  {b:3d} sequences: {ys[-1] * 1000:6.2f} ms per step")
+        print(f"  decode  {prompt:4d}-token prompts, {b:3d} sequences: {ys[-1] * 1000:6.2f} ms per step")
     return fit(xs, ys)
+
+
+async def profile_prefill_stall(session, rng, b=64, burst=8, prompt=2000):
+    # B short streams decoding; one second in, BURST long prompts arrive.
+    # Compares the decode gaps before the burst with the worst gaps after it.
+    all_stamps = [[] for _ in range(b)]
+    tasks = [asyncio.create_task(stream(session, text(rng, 300), 256, s)) for s in all_stamps]
+    await asyncio.sleep(1.0)
+    t_burst = time.perf_counter()
+    await asyncio.gather(*[stream(session, text(rng, prompt), 1, []) for _ in range(burst)])
+    t_done = time.perf_counter()
+    await asyncio.gather(*tasks)
+    before, during = [], []
+    for s in all_stamps:
+        for x, y in zip(s, s[1:]):
+            (during if x >= t_burst and x < t_done else before if y < t_burst else []).append(y - x)
+    print(f"  {b} decoding, {burst} x {prompt}-token prompts arrive: step {ms(statistics.median(before))} before, "
+          f"median {ms(statistics.median(during)) if during else '-'} / max {ms(max(during)) if during else '-'} "
+          f"while they prefill ({ms(t_done - t_burst)} until all {burst} had a first token)")
 
 
 async def profile_prefill(session, rng):
@@ -170,6 +192,13 @@ async def main():
         rb, rp = await profile_rerank(session, rng)
         print("LLM decode")
         sb, sd = await profile_decode(session, rng)
+        print("LLM decode with longer contexts")
+        long_fits = {300: (sb, sd)}
+        for prompt, batches in ((1000, (1, 16, 64, 128)), (2000, (1, 16, 32, 64))):
+            long_fits[prompt] = await profile_decode(session, rng, prompt, batches)
+        print("LLM prefill stalling a running batch")
+        for prompt in (1000, 2000):
+            await profile_prefill_stall(session, rng, prompt=prompt)
         print("LLM prefill")
         _, pp = await profile_prefill(session, rng)
 
@@ -178,6 +207,9 @@ async def main():
     print(f"  Embed:  Base {ms(eb)}  PerToken {us(ep)}")
     print(f"  Rerank: Base {ms(rb)}  PerToken {us(rp)}")
     print(f"  LLM:    StepBase {ms(sb)}  DecodePerSeq {us(sd)}  PrefillPerToken {us(pp)}")
+    print("Decode by prompt length (not in the simulator yet):")
+    for prompt, (b0, d) in long_fits.items():
+        print(f"  {prompt:4d}-token prompts: StepBase {ms(b0)}  DecodePerSeq {us(d)}")
 
 
 asyncio.run(main())
