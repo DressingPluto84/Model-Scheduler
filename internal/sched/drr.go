@@ -1,6 +1,9 @@
 package sched
 
-import "github.com/DressingPluto84/Model-Scheduler/internal/tenant"
+import (
+	"github.com/DressingPluto84/Model-Scheduler/internal/ledger"
+	"github.com/DressingPluto84/Model-Scheduler/internal/tenant"
+)
 
 // tierOrder lists the tiers from highest priority to lowest.
 var tierOrder = []tenant.Tier{tenant.Premium, tenant.Free}
@@ -21,11 +24,19 @@ var tierOrder = []tenant.Tier{tenant.Premium, tenant.Free}
 // A tenant whose queue empties leaves the rotation and loses its leftover
 // deficit, as in standard DRR. Tenant weights play no part, only the tier
 // order.
+//
+// tdrr (NewTokenDRR) makes the LLM token-aware: a request costs its input
+// tokens when dispatched, and its output tokens (×2, as in vruntime) are
+// taken off the tenant's deficit as they stream. The deficit can go
+// negative, and that debt is kept when the queue empties, so a tenant that
+// generated a lot of output waits extra turns before it runs again.
 type DRR struct {
-	tokenCost bool
-	quantum   float64
-	rings     map[tenant.Tier]*drrRing
-	n         int
+	name         string
+	tokenCost    bool
+	chargeOutput bool
+	quantum      float64
+	rings        map[tenant.Tier]*drrRing
+	n            int
 }
 
 type drrRing struct {
@@ -43,7 +54,7 @@ type drrQueue struct {
 // NewDRR returns a DRR policy for model. tokenQuantum is the quantum in
 // tokens for embed and rerank (default 4096).
 func NewDRR(model Model, tokenQuantum int) *DRR {
-	d := &DRR{rings: map[tenant.Tier]*drrRing{}}
+	d := &DRR{name: "drr", rings: map[tenant.Tier]*drrRing{}}
 	if model == tenant.LLM {
 		d.quantum = 1
 	} else {
@@ -59,7 +70,33 @@ func NewDRR(model Model, tokenQuantum int) *DRR {
 	return d
 }
 
-func (d *DRR) Name() string { return "drr" }
+// NewTokenDRR returns DRR that counts LLM tokens rather than requests:
+// input at dispatch and output as it streams, with a quantum of
+// llmQuantum tokens. Embed and rerank work as in NewDRR.
+func NewTokenDRR(model Model, tokenQuantum, llmQuantum int) *DRR {
+	d := NewDRR(model, tokenQuantum)
+	d.name = "tdrr"
+	if model == tenant.LLM {
+		if llmQuantum <= 0 {
+			llmQuantum = 1024
+		}
+		d.tokenCost, d.chargeOutput, d.quantum = true, true, float64(llmQuantum)
+	}
+	return d
+}
+
+// charged takes streamed output tokens off t's deficit (tdrr on the LLM).
+// Input was already charged when the request was dispatched.
+func (d *DRR) charged(t *tenant.Tenant, _, out int) {
+	if !d.chargeOutput || out == 0 {
+		return
+	}
+	if q := d.rings[t.Tier].byTenant[t]; q != nil {
+		q.deficit -= float64(ledger.OutputWeight * out)
+	}
+}
+
+func (d *DRR) Name() string { return d.name }
 func (d *DRR) Len() int     { return d.n }
 
 func (d *DRR) cost(r *Request) float64 {
@@ -134,9 +171,11 @@ func (ring *drrRing) next(d *DRR) *Request {
 	}
 }
 
-// deactivate takes an empty queue out of the rotation and clears its deficit.
+// deactivate takes an empty queue out of the rotation and clears any
+// leftover credit. Debt (a negative deficit, from tdrr's output charges) is
+// kept.
 func (ring *drrRing) deactivate(q *drrQueue) {
-	q.deficit, q.inTurn = 0, false
+	q.deficit, q.inTurn = min(q.deficit, 0), false
 	for i, x := range ring.active {
 		if x != q {
 			continue

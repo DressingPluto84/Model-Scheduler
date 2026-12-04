@@ -55,6 +55,7 @@ func main() {
 	defaults := system.DefaultConfig().PolicyOptions
 	lagCap := flag.Float64("lag-cap", defaults.EEVDFLagCap, "eevdf, teevdf, split and tsplit: keep each tenant's vruntime within this many times the arriving request's input tokens of its fair share (Linux uses 2); 0 = no cap")
 	drrQuantum := flag.Int("drr-quantum", defaults.DRRTokenQuantum, "drr quantum in tokens for embed and rerank (LLM uses 1 request)")
+	drrLLMQuantum := flag.Int("drr-llm-quantum", defaults.DRRLLMQuantum, "tdrr quantum in tokens for the LLM")
 	resetFactor := flag.Float64("reset-factor", 0,
 		"reset a model's vruntimes when premium:free service per tenant exceeds this × the weight ratio (0 = off)")
 	resetMin := flag.Int64("reset-min-tokens", 20000, "tokens served on a model after a reset before the ratio is checked again")
@@ -107,7 +108,7 @@ func main() {
 		cfg.RerankPairs = *rerankPairs
 		cfg.Rerank.PerToken = *rerankPerToken
 		cfg.RatioReset = sched.RatioReset{Factor: *resetFactor, MinTokens: *resetMin}
-		cfg.PolicyOptions = sched.PolicyOptions{DRRTokenQuantum: *drrQuantum, EEVDFLagCap: *lagCap}
+		cfg.PolicyOptions = sched.PolicyOptions{DRRTokenQuantum: *drrQuantum, DRRLLMQuantum: *drrLLMQuantum, EEVDFLagCap: *lagCap}
 		if b.NewGPUs != nil {
 			log.Printf("starting %s run", policy)
 		}

@@ -181,7 +181,7 @@ def run(out):
 
 # --- charts -----------------------------------------------------------------
 
-COLORS = {"eevdf": "#2a78d6", "drr": "#eb6834", "fcfs": "#1baf7a", "split": "#8a4fd3",
+COLORS = {"eevdf": "#2a78d6", "drr": "#eb6834", "tdrr": "#e34948", "fcfs": "#1baf7a", "split": "#8a4fd3",
           "teevdf": "#7fb2ec", "tsplit": "#c3a2ef"}
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 

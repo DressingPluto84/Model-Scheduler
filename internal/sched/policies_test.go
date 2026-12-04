@@ -88,3 +88,47 @@ func TestNewPolicyNames(t *testing.T) {
 		t.Fatal("unknown policy accepted")
 	}
 }
+
+func TestTokenDRRChargesLLMOutput(t *testing.T) {
+	d := NewTokenDRR(tenant.LLM, 0, 100)
+	a := &tenant.Tenant{ID: "A", Tier: tenant.Free}
+	b := &tenant.Tenant{ID: "B", Tier: tenant.Free}
+	for i := 0; i < 3; i++ {
+		d.Add(&Request{Tenant: a, InputTokens: 100}, nil, false)
+		d.Add(&Request{Tenant: b, InputTokens: 100}, nil, false)
+	}
+	got := drrOrder(d, 1)
+	// A's first request streams 100 output tokens (200 at 2×), so A owes
+	// two quanta before it can run again, and B goes three times first.
+	d.charged(a, 0, 100)
+	got += drrOrder(d, 10)
+	if got != "ABBBAA" {
+		t.Fatalf("order %q, want ABBBAA", got)
+	}
+}
+
+func TestTokenDRRKeepsDebtWhenQueueEmpties(t *testing.T) {
+	d := NewTokenDRR(tenant.LLM, 0, 100)
+	a := &tenant.Tenant{ID: "A", Tier: tenant.Free}
+	b := &tenant.Tenant{ID: "B", Tier: tenant.Free}
+	d.Add(&Request{Tenant: a, InputTokens: 100}, nil, false)
+	drrOrder(d, 1)
+	d.charged(a, 0, 100) // A's queue is empty, but it still owes 200
+	d.Add(&Request{Tenant: a, InputTokens: 100}, nil, false)
+	for i := 0; i < 3; i++ {
+		d.Add(&Request{Tenant: b, InputTokens: 100}, nil, false)
+	}
+	if got := drrOrder(d, 3); got != "BBA" {
+		t.Fatalf("order %q, want BBA (A pays off its debt first)", got)
+	}
+}
+
+func TestTokenDRRMatchesDRRForEmbed(t *testing.T) {
+	d := NewTokenDRR(tenant.Embed, 1000, 100)
+	a := &tenant.Tenant{ID: "A", Tier: tenant.Free}
+	d.Add(&Request{Tenant: a, InputTokens: 600}, nil, false)
+	d.charged(a, 600, 0)
+	if d.quantum != 1000 || d.chargeOutput {
+		t.Fatalf("embed tdrr: quantum %v, chargeOutput %v; want drr's token costing", d.quantum, d.chargeOutput)
+	}
+}

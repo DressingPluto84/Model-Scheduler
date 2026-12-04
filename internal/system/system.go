@@ -61,7 +61,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Policy:           "tsplit",
-		PolicyOptions:    sched.PolicyOptions{DRRTokenQuantum: 4096, EEVDFLagCap: 2},
+		PolicyOptions:    sched.PolicyOptions{DRRTokenQuantum: 4096, DRRLLMQuantum: 1024, EEVDFLagCap: 2},
 		DispatchDepth:    4,
 		IdleTimeout:      30 * time.Second,
 		BillingWindow:    24 * time.Hour,

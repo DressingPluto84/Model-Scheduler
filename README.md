@@ -1,6 +1,18 @@
 # Model-Scheduler
 
-A multi-tenant GPU request scheduler for embed, rerank and LLM inference. It uses `tsplit`: EEVDF with VTC token accounting, one queue per tier (premium in strict priority over free), one tree node per tenant and a Linux-style lag cap. It runs over simulated GPUs or real models served by vLLM. See [Design.md](Design.md) for the design and [report.md](report.md) for the benchmarks.
+A multi-tenant scheduler for embed, rerank and LLM requests sharing a GPU, built to see whether Linux's EEVDF scheduler can beat deficit round robin (DRR).
+
+On a real L40S at full saturation, the final design (`tsplit`) gets a 3–18% faster median time to first token than DRR in every setting tested, meets the premium SLO at least as often, and keeps the p99 within about 5% of DRR's in most settings. For embed and rerank, DRR is probably still the better choice.
+
+- **[report.md](report.md)**: the one-page write-up of the design and results.
+- **[Design.md](Design.md)**: how the system works.
+- **[ideas.md](ideas.md)**: everything tried along the way.
+
+![Premium p99 vs DRR at each design step](results/tail-gap-by-stage.png)
+
+`tsplit` is EEVDF with token-based accounting (from the Virtual Token Counter paper), one queue per tier with premium in strict priority, one red-black tree node per tenant, and a Linux-style lag cap. It runs over simulated GPUs or real models served by vLLM.
+
+![Architecture](docs/architecture.png)
 
 ## Commands
 

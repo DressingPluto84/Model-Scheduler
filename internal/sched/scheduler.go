@@ -88,6 +88,11 @@ type toucher interface {
 	touched(t *tenant.Tenant, env *Env)
 }
 
+// charger is a policy that wants every token charge as it happens (tdrr).
+type charger interface {
+	charged(t *tenant.Tenant, input, output int)
+}
+
 // Ahead returns how far t's vruntime on this model is above its fair share
 // among the enqueued tenants of its own tier, in tokens: positive when t has
 // had more than its weighted share, negative when less, 0 when no other
@@ -136,6 +141,9 @@ func (s *Scheduler) Submit(r *Request) {
 		s.ratio.add(t, amount)
 		if usage != nil {
 			usage(in, out)
+		}
+		if c, ok := s.policy.(charger); ok {
+			c.charged(t, in, out)
 		}
 		s.env.Touch(t)
 	}
