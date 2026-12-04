@@ -65,6 +65,8 @@ On the simulator the median p99 gap is 2–5%. On the L40S at full saturation, `
 
 Two caveats. The GPU run is one seed per setting, so its p99 comparison is noisy. And every run is deep overload: on the L40S premium met the SLO only 3–81% of the time under either policy. I haven't tested how the two compare with headroom.
 
+Against a token-aware DRR (`tdrr`) in the simulator, `tsplit` still had the better median, but its p99 gap grew to about 5–10%.
+
 ### Rerank and embed
 
 The results above are for the LLM. Rerank and embed were only run in the simulator, and there `tsplit` does a little worse overall: the median is the same as DRR's or slightly better, but the tail is up to about 14% longer.
