@@ -2,7 +2,7 @@
 
 ## Motivation
 
-Deficit round robin (DRR) is a common way to share an inference GPU between tenants. Each tenant gets its own queue, tiers run in strict priority, and a tenant's deficit tracks how much it has used. That's why it beats plain round robin: a tenant that keeps sending very large requests can't block everyone else. I wanted to see if I could design something around DRR that is more fair.
+Deficit round robin (DRR) is a common way to share an inference GPU between tenants. Each tenant gets its own queue, tiers run in strict priority, and a tenant's deficit tracks how much it has used. That's why it beats plain round robin: a tenant that keeps sending very large requests can't block everyone else. I spent about a month seeing if I could design something around DRR that is more fair.
 
 The idea came from OS class and reading about Linux scheduling. CPU schedulers have spent decades on fairness between processes, so I wanted to take some of that and translate it into a GPU version for ML jobs. Scheduling matters most when the GPU is saturated, with millions of requests that all have to meet their SLOs. I focused on one: time to first token (TTFT) after a request is sent.
 
