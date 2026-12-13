@@ -10,7 +10,7 @@ The idea came from OS class and reading about Linux scheduling. CPU schedulers h
 
 My first idea was a straight multi-level feedback queue (MLFQ) that punishes jobs based on runtime, like a CPU would. But runtime is the wrong cost for LLMs. A job can run a little longer and still use less of the GPU. What actually makes a job expensive is how many tokens it spends.
 
-So I used the accounting from the Virtual Token Counter (VTC) paper [Sheng et al.], which counts each tenant's tokens as the output is produced. This matters for LLMs because output length isn't known up front: a small prompt can produce a huge answer and a large prompt a short one. Since output is basically random, I charge output tokens at 2× input tokens.
+So I used the accounting from the Virtual Token Counter (VTC) paper [Sheng et al.], which counts each tenant's tokens as the output is produced. This matters for LLMs because output length isn't known up front: a small prompt can produce a huge answer and a large prompt a short one. Since each output token is more expensive than an input token, I charge output tokens at 2× input tokens, the same as in VTC.
 
 ## From CPU scheduling to EEVDF
 
