@@ -12,7 +12,7 @@ out="$RESULTS_DIR/bench-$(date +%Y%m%d-%H%M%S).txt"
 cd "$REPO_DIR"
 {
   echo "args: $*"
-  nvidia-smi --query-gpu=name --format=csv,noheader
+  bash deploy/runpod/gpu-check.sh
   echo
   ./bin/bench -backend vllm "${VLLM_FLAGS[@]}" "$@"
 } 2>&1 | tee "$out"
